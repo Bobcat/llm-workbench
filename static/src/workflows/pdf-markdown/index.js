@@ -113,7 +113,9 @@ export function createPdfMarkdownView() {
   // Each upload is a generation of the view. What an await brings back for an older one is
   // dropped: a reset or a new upload makes it so.
   let generation = 0;
-  let polling = false;
+  // The generation whose poll is under way: one at a time for an upload, and an older upload's
+  // slow poll does not hold a newer one up.
+  let polling = null;
 
   function setStatus(text, isError = false) {
     status.textContent = text || '';
@@ -191,10 +193,10 @@ export function createPdfMarkdownView() {
 
   async function pollOnce() {
     // One poll at a time: a slow answer is not overtaken by the next tick.
-    if (!requestId || polling) return;
+    if (!requestId || polling === generation) return;
     const mine = generation;
     const id = requestId;
-    polling = true;
+    polling = mine;
     let body;
     try {
       body = await api.getPdfRequest(id);
@@ -208,7 +210,7 @@ export function createPdfMarkdownView() {
       }
       return;
     } finally {
-      polling = false;
+      if (polling === mine) polling = null;
     }
     if (mine !== generation) return;
     failures = 0;

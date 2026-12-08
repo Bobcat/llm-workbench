@@ -9,7 +9,8 @@ the server again. No request reaches translation-services and no model runs.
 
 It checks that:
 
-- the Markdown of a request that answers late never replaces that of a later upload;
+- the Markdown of a request that answers late never replaces that of a later upload, and a slow
+  status poll of an older upload does not hold a later one up;
 - source text that reads like a comment of the writer, or like a mark of the renderer, stays
   text, while the writer's own comments stay unseen and its $$ block and its $…$ in a line are
   set by KaTeX, beside a sum of money, marks, a link and a hard line break, through the real
@@ -38,7 +39,7 @@ from check_plugin_registry import free_port
 from check_plugin_registry import wait_for_server
 
 PDF = b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n"
-MARKDOWN = {"A": "Text of request A.\n", "B": "Text of request B.\n"}
+MARKDOWN = {name: f"Text of request {name}.\n" for name in "ABCD"}
 
 RENDER_CASES = """
 async () => {
@@ -83,16 +84,21 @@ def verify(base: str, checks: Checks) -> None:
         submitted: list[str] = []
         held: list[Route] = []
         hold_a = {"on": True}
+        held_status: list[Route] = []
+        hold_c = {"on": True}
 
         def serve(route: Route) -> None:
             url, method = route.request.url, route.request.method
             if method == "POST" and url.endswith("/api/pdf-translation/markdown-requests"):
-                request_id = "A" if not submitted else "B"
+                request_id = "ABCD"[len(submitted)]
                 submitted.append(request_id)
                 route.fulfill(status=202, content_type="application/json",
                               body=json.dumps({"request_id": request_id, "state": "queued"}))
                 return
             request_id = url.split("/requests/", 1)[1].split("/", 1)[0]
+            if "/artifacts/" not in url and request_id == "C" and hold_c["on"]:
+                held_status.append(route)
+                return
             if "/artifacts/" not in url:
                 route.fulfill(content_type="application/json", body=json.dumps(
                     {"request_id": request_id, "state": "completed", "stage": "completed"}))
@@ -133,6 +139,31 @@ def verify(base: str, checks: Checks) -> None:
         checks.check("/requests/B/" in href, f"the download does not point at B: {href}")
         status = page.text_content("#mdStatus") or ""
         checks.check("B completed" in status, f"the status is not B's: {status!r}")
+
+        # --- an older upload's slow status poll does not hold a newer one up ---
+        page.click("#mdReset")
+        page.set_input_files("#mdFile", files=[{"name": "c.pdf", "mimeType": "application/pdf", "buffer": PDF}])
+        for _ in range(50):
+            if held_status:
+                break
+            page.wait_for_timeout(100)
+        checks.check(bool(held_status), "the status poll of C was not requested and held")
+        page.click("#mdReset")
+        page.set_input_files("#mdFile", files=[{"name": "d.pdf", "mimeType": "application/pdf", "buffer": PDF}])
+        try:
+            page.wait_for_function("() => document.querySelector('#mdOutput').textContent.includes('request D')",
+                                   timeout=5000)
+        except Exception:  # the check below names what was shown instead
+            pass
+        shown = page.text_content("#mdOutput") or ""
+        checks.check("request D" in shown, f"D did not complete while C's poll was held: {shown!r}")
+        hold_c["on"] = False
+        for route in held_status:
+            route.fulfill(content_type="application/json", body=json.dumps(
+                {"request_id": "C", "state": "completed", "stage": "completed"}))
+        page.wait_for_timeout(1000)
+        shown = page.text_content("#mdOutput") or ""
+        checks.check("request D" in shown and "request C" not in shown, f"D's output was replaced: {shown!r}")
 
         # --- the preview of a PDF is of the PDF type ---
         kind = page.evaluate("async () => (await (await fetch(document.querySelector('#mdInputPreview').src)).blob()).type")
@@ -203,7 +234,8 @@ def main() -> int:
         for problem in checks.problems:
             print(f"  - {problem}")
         return 1
-    print("\nOK: a late request does not replace a later one, source text stays text, the writer's")
+    print("\nOK: a late request does not replace a later one, nor does its slow poll hold it up,")
+    print("    source text stays text, the writer's")
     print("    comments stay unseen, its display and inline formulas are set by KaTeX and survive")
     print("    DOMPurify, and only a PDF is shown and sent.")
     return 0
