@@ -6,14 +6,23 @@ import { publishWorkflowBusy } from '../../shared/workflow-activity.js';
 // (/api/pdf-translation/markdown-requests). Its Markdown comes back with each display formula as
 // LaTeX where the gate took the model's reading, and as its source text where it did not. The
 // source PDF and the rendered Markdown stand side by side; under them, what became of each
-// formula the route chose for the model. The Markdown is rendered with markdown-it, sanitised
-// with DOMPurify, and its $$ blocks are set with KaTeX: the LaTeX is the gate's own, of a closed
-// language, so KaTeX's output goes in after the sanitising.
+// formula the route chose for the model.
+//
+// The Markdown is parsed by markdown-it with rules for what the writer itself writes: a $$ block
+// is a display formula, set by KaTeX, and a comment stays unseen. The writer escapes every $ and
+// < of source text, and markdown-it's escape rule reads those before these rules do, so source
+// text never reads as either. DOMPurify cleans the whole HTML, KaTeX's with it. Only a file with
+// a PDF header is shown and sent, and its preview is always of the PDF type: the browser's PDF
+// viewer shows it, never as a page of this origin.
 
 const POLL_INTERVAL_MS = 900;
 const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled']);
-const DISPLAY_MATH = /^\$\$\n([\s\S]*?)\n\$\$$/gm;
-const COMMENT = /<!--[\s\S]*?-->/g;
+// What KaTeX writes besides HTML: its MathML, with the TeX as an annotation.
+const PURIFY = { ADD_TAGS: ['semantics', 'annotation'], ADD_ATTR: ['encoding'] };
+// A line that is one comment and nothing else, the comment holding no end of a comment.
+const COMMENT_LINE = /^<!--(?:(?!-->)[^\n])*-->$/;
+// A PDF reader looks for the header in the first kilobyte.
+const PDF_HEADER = '%PDF-';
 
 export function createPdfMarkdownView() {
   const container = document.createElement('div');
@@ -83,6 +92,7 @@ export function createPdfMarkdownView() {
     </div>`;
 
   const $ = (id) => container.querySelector(`#${id}`);
+  const stage = container.querySelector('.translation-requests-stage');
   const dropzone = $('mdDropzone');
   const fileInput = $('mdFile');
   const stageLoaded = $('mdStageLoaded');
@@ -100,6 +110,10 @@ export function createPdfMarkdownView() {
   let timer = null;
   let failures = 0;
   let objectUrl = null;
+  // Each upload is a generation of the view. What an await brings back for an older one is
+  // dropped: a reset or a new upload makes it so.
+  let generation = 0;
+  let polling = false;
 
   function setStatus(text, isError = false) {
     status.textContent = text || '';
@@ -115,6 +129,7 @@ export function createPdfMarkdownView() {
   }
 
   function reset() {
+    generation += 1;
     stopPolling();
     requestId = null;
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -129,17 +144,25 @@ export function createPdfMarkdownView() {
     summary.textContent = '';
     stageLoaded.hidden = true;
     dropzone.hidden = false;
-    container.classList.remove('is-loaded');
+    // The shared stage styles show the bar's loaded-only controls, the reset among them, by this class.
+    stage.classList.remove('has-image');
     setStatus('');
   }
 
   async function submit(file) {
     reset();
-    objectUrl = URL.createObjectURL(file);
+    const mine = generation;
+    const pdf = await isPdf(file);
+    if (mine !== generation) return;
+    if (!pdf) {
+      setStatus('Not a PDF: choose a PDF file', true);
+      return;
+    }
+    objectUrl = URL.createObjectURL(new Blob([file], { type: 'application/pdf' }));
     inputPreview.src = objectUrl;
     dropzone.hidden = true;
     stageLoaded.hidden = false;
-    container.classList.add('is-loaded');
+    stage.classList.add('has-image');
     pending.hidden = false;
     pendingLabel.textContent = 'Submitting…';
     const formData = new FormData();
@@ -147,10 +170,12 @@ export function createPdfMarkdownView() {
     formData.append('document_file', file);
     try {
       const result = await api.submitPdfMarkdownRequest(formData);
+      if (mine !== generation) return;
       requestId = String(result.request_id || '');
       setStatus(`Request ${requestId}`);
       startPolling();
     } catch (error) {
+      if (mine !== generation) return;
       pending.hidden = true;
       setStatus(formatApiError(error), true);
     }
@@ -165,12 +190,16 @@ export function createPdfMarkdownView() {
   }
 
   async function pollOnce() {
-    if (!requestId) return;
+    // One poll at a time: a slow answer is not overtaken by the next tick.
+    if (!requestId || polling) return;
+    const mine = generation;
+    const id = requestId;
+    polling = true;
     let body;
     try {
-      body = await api.getPdfRequest(requestId);
-      failures = 0;
+      body = await api.getPdfRequest(id);
     } catch (error) {
+      if (mine !== generation) return;
       failures += 1;
       if (failures >= 5) {
         stopPolling();
@@ -178,7 +207,11 @@ export function createPdfMarkdownView() {
         setStatus(formatApiError(error), true);
       }
       return;
+    } finally {
+      polling = false;
     }
+    if (mine !== generation) return;
+    failures = 0;
     pendingLabel.textContent = `${body.state}${body.stage ? ` — ${body.stage}` : ''}`;
     if (!TERMINAL_STATES.has(body.state)) return;
     stopPolling();
@@ -188,28 +221,30 @@ export function createPdfMarkdownView() {
       setStatus(`${body.state}: ${error.code || ''} ${error.message || ''}`.trim(), true);
       return;
     }
-    await showResult();
+    await showResult(id, mine);
   }
 
-  async function showResult() {
+  async function showResult(id, mine) {
     try {
       const [markdown, record, report] = await Promise.all([
-        api.getPdfArtifactText(requestId, 'markdown'),
-        api.getPdfArtifactJson(requestId, 'formulas'),
-        api.getPdfArtifactJson(requestId, 'report'),
+        api.getPdfArtifactText(id, 'markdown'),
+        api.getPdfArtifactJson(id, 'formulas'),
+        api.getPdfArtifactJson(id, 'report'),
       ]);
+      if (mine !== generation) return;
       output.innerHTML = renderMarkdown(markdown);
       output.hidden = false;
-      download.href = api.pdfArtifactUrl(requestId, 'markdown');
-      download.download = `${requestId}.md`;
+      download.href = api.pdfArtifactUrl(id, 'markdown');
+      download.download = `${id}.md`;
       download.hidden = false;
       renderFormulas(record.readings || []);
       const recognition = report.recognition || {};
       summary.textContent = recognition.model
         ? `${recognition.formulas_taken} of ${recognition.formulas_chosen} chosen formulas as LaTeX (${recognition.model})`
         : 'No formula model: every formula keeps its source text';
-      setStatus(`Request ${requestId} completed`);
+      setStatus(`Request ${id} completed`);
     } catch (error) {
+      if (mine !== generation) return;
       setStatus(formatApiError(error), true);
     }
   }
@@ -221,7 +256,7 @@ export function createPdfMarkdownView() {
         <td>${escapeHtml(String(reading.row))}</td>
         <td><code>${escapeHtml(reading.answer ?? '—')}</code></td>
         <td>${reading.latex ? 'taken' : escapeHtml(reading.fallback || '')}</td>
-        <td>${reading.latex ? mathHtml(reading.latex) : '<span class="pdf-markdown-note">source text</span>'}</td>
+        <td>${reading.latex ? window.DOMPurify.sanitize(mathHtml(reading.latex), PURIFY) : '<span class="pdf-markdown-note">source text</span>'}</td>
       </tr>`).join('');
     formulas.hidden = readings.length === 0;
   }
@@ -244,23 +279,63 @@ export function createPdfMarkdownView() {
   return container;
 }
 
-// The Markdown as HTML: each $$ block set by KaTeX, the rest by markdown-it and DOMPurify. The
-// comments the writer left (a page, a formula kept as source text) stay unseen, as in any
-// Markdown viewer; the formula table shows what became of each formula the route chose.
+// The Markdown as HTML: markdown-it with the writer's rules, then DOMPurify over all of it.
 export function renderMarkdown(text) {
-  const pieces = [];
-  const keep = (latex) => `WBPIECE${pieces.push(latex) - 1}WB`;
-  let source = String(text || '').replace(DISPLAY_MATH, (_match, latex) => `\n\n${keep(latex)}\n\n`);
-  source = source.replace(COMMENT, '');
-  const markdown = window.markdownit({ html: false, linkify: true });
-  const html = window.DOMPurify.sanitize(markdown.render(source));
-  return html
-    .replace(/<p>WBPIECE(\d+)WB<\/p>/g, (_match, index) => pieceHtml(pieces[Number(index)]))
-    .replace(/WBPIECE(\d+)WB/g, (_match, index) => pieceHtml(pieces[Number(index)]));
+  return window.DOMPurify.sanitize(markdownParser().render(String(text || '')), PURIFY);
 }
 
-function pieceHtml(latex) {
-  return `<div class="pdf-markdown-math">${mathHtml(latex)}</div>`;
+let parser = null;
+
+function markdownParser() {
+  if (parser) return parser;
+  parser = window.markdownit({ html: false, linkify: true });
+  parser.block.ruler.before('fence', 'writer_display_math', displayMath);
+  parser.block.ruler.before('fence', 'writer_comment_line', commentLine, { alt: ['paragraph'] });
+  parser.inline.ruler.before('autolink', 'writer_comment', inlineComment);
+  parser.renderer.rules.writer_display_math = (tokens, index) =>
+    `<div class="pdf-markdown-math">${mathHtml(tokens[index].content)}</div>\n`;
+  return parser;
+}
+
+function lineAt(state, line) {
+  return state.src.slice(state.bMarks[line] + state.tShift[line], state.eMarks[line]);
+}
+
+// $$, the LaTeX, $$, each on a line of its own: the writer's display formula.
+function displayMath(state, startLine, endLine, silent) {
+  if (state.sCount[startLine] - state.blkIndent >= 4 || lineAt(state, startLine) !== '$$') return false;
+  let close = startLine + 1;
+  while (close < endLine && lineAt(state, close) !== '$$') close += 1;
+  if (close >= endLine) return false;
+  if (silent) return true;
+  const token = state.push('writer_display_math', 'div', 0);
+  token.content = state.getLines(startLine + 1, close, state.sCount[startLine], false);
+  token.map = [startLine, close + 1];
+  token.block = true;
+  state.line = close + 1;
+  return true;
+}
+
+// A line that is one comment of the writer: unseen, as CommonMark reads an HTML comment block.
+function commentLine(state, startLine, _endLine, silent) {
+  if (state.sCount[startLine] - state.blkIndent >= 4 || !COMMENT_LINE.test(lineAt(state, startLine))) return false;
+  if (!silent) state.line = startLine + 1;
+  return true;
+}
+
+// A comment of the writer within a line, as after an inline formula kept as source text: unseen.
+function inlineComment(state) {
+  if (!state.src.startsWith('<!--', state.pos)) return false;
+  const end = state.src.indexOf('-->', state.pos + 4);
+  const newline = state.src.indexOf('\n', state.pos);
+  if (end < 0 || (newline >= 0 && newline < end)) return false;
+  state.pos = end + 3;
+  return true;
+}
+
+async function isPdf(file) {
+  const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+  return String.fromCharCode(...head).includes(PDF_HEADER);
 }
 
 function mathHtml(latex) {

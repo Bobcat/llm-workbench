@@ -1,0 +1,193 @@
+#!/usr/bin/env python
+"""Browser check for the PDF to Markdown view.
+
+Not a pytest test, like `check_plugin_registry.py`: it starts the workbench on a free port, drives
+the view in Chromium with every translation-services call answered by the check itself, and stops
+the server again. No request reaches translation-services and no model runs.
+
+    ./.venv/bin/python tests/browser/check_pdf_markdown_view.py
+
+It checks that:
+
+- the Markdown of a request that answers late never replaces that of a later upload;
+- source text that reads like a comment of the writer, or like a mark of the renderer, stays
+  text, while the writer's own comments stay unseen and its $$ block is set by KaTeX, through
+  the real markdown-it, DOMPurify and KaTeX;
+- a file without a PDF header is neither shown nor sent, and the preview of a PDF is of the PDF
+  type.
+
+Exits non-zero and prints every problem it found.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import Route
+from playwright.sync_api import sync_playwright
+
+from check_plugin_registry import REPO_ROOT
+from check_plugin_registry import Checks
+from check_plugin_registry import free_port
+from check_plugin_registry import wait_for_server
+
+PDF = b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n"
+MARKDOWN = {"A": "Text of request A.\n", "B": "Text of request B.\n"}
+
+RENDER_CASES = """
+async () => {
+  const { renderMarkdown } = await import('./src/workflows/pdf-markdown/index.js');
+  const read = (markdown) => {
+    const box = document.createElement('div');
+    box.innerHTML = renderMarkdown(markdown);
+    return {
+      text: box.textContent,
+      math: box.querySelectorAll('.katex-display').length,
+      html: box.querySelectorAll('.katex-html').length,
+      annotation: box.querySelectorAll('annotation').length,
+      scripts: box.querySelectorAll('script, iframe, object').length,
+    };
+  };
+  return {
+    escaped: read('Example \\\\<!-- editorial note --> retained.\\n'),
+    mark: read('A line WBPIECE0WB of text.\\n\\n$$\\nx+1\\n$$\\n'),
+    inline: read('dk<!-- formula, not decoded --> and more\\n'),
+    line: read('<!-- page 2 -->\\n\\nPage text\\n'),
+    backslash: read('ends in a backslash \\\\\\\\<!-- formula, not decoded --> next\\n'),
+    raw: read('\\\\<img src=x onerror=alert(1)> and <script>alert(1)</script>\\n'),
+  };
+}
+"""
+
+
+def verify(base: str, checks: Checks) -> None:
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        submitted: list[str] = []
+        held: list[Route] = []
+        hold_a = {"on": True}
+
+        def serve(route: Route) -> None:
+            url, method = route.request.url, route.request.method
+            if method == "POST" and url.endswith("/api/pdf-translation/markdown-requests"):
+                request_id = "A" if not submitted else "B"
+                submitted.append(request_id)
+                route.fulfill(status=202, content_type="application/json",
+                              body=json.dumps({"request_id": request_id, "state": "queued"}))
+                return
+            request_id = url.split("/requests/", 1)[1].split("/", 1)[0]
+            if "/artifacts/" not in url:
+                route.fulfill(content_type="application/json", body=json.dumps(
+                    {"request_id": request_id, "state": "completed", "stage": "completed"}))
+                return
+            artifact = url.rsplit("/", 1)[1].split("?", 1)[0]
+            if request_id == "A" and artifact == "markdown" and hold_a["on"]:
+                held.append(route)
+                return
+            if artifact == "markdown":
+                route.fulfill(content_type="text/markdown", body=MARKDOWN[request_id])
+            elif artifact == "formulas":
+                route.fulfill(content_type="application/json", body=json.dumps({"pages": [], "readings": []}))
+            else:
+                route.fulfill(content_type="application/json", body=json.dumps({"recognition": {}}))
+
+        page.route("**/api/pdf-translation/**", serve)
+        page.goto(f"{base}/#pdf-markdown")
+        page.wait_for_selector("#mdDropzone", timeout=10000)
+
+        # --- a late answer for A does not replace B ---
+        page.set_input_files("#mdFile", files=[{"name": "a.pdf", "mimeType": "application/pdf", "buffer": PDF}])
+        for _ in range(50):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        checks.check(len(held) == 1, f"the markdown of A was not requested and held: {len(held)}")
+        page.click("#mdReset")
+        page.set_input_files("#mdFile", files=[{"name": "b.pdf", "mimeType": "application/pdf", "buffer": PDF}])
+        page.wait_for_function("() => document.querySelector('#mdOutput').textContent.includes('request B')",
+                               timeout=5000)
+        hold_a["on"] = False
+        for route in held:
+            route.fulfill(content_type="text/markdown", body=MARKDOWN["A"])
+        page.wait_for_timeout(1000)
+        shown = page.text_content("#mdOutput") or ""
+        checks.check("request B" in shown and "request A" not in shown, f"B's output was replaced: {shown!r}")
+        href = page.get_attribute("#mdDownload", "href") or ""
+        checks.check("/requests/B/" in href, f"the download does not point at B: {href}")
+        status = page.text_content("#mdStatus") or ""
+        checks.check("B completed" in status, f"the status is not B's: {status!r}")
+
+        # --- the preview of a PDF is of the PDF type ---
+        kind = page.evaluate("async () => (await (await fetch(document.querySelector('#mdInputPreview').src)).blob()).type")
+        checks.check(kind == "application/pdf", f"the preview's type is {kind!r}")
+
+        # --- a file without a PDF header is neither shown nor sent ---
+        page.click("#mdReset")
+        before = len(submitted)
+        page.set_input_files("#mdFile", files=[{"name": "page.pdf", "mimeType": "application/pdf",
+                                                 "buffer": b"<html><script>parent.hit = 1</script></html>"}])
+        page.wait_for_timeout(500)
+        checks.check(len(submitted) == before, "a file without a PDF header was sent")
+        checks.check(page.get_attribute("#mdInputPreview", "src") is None, "a file without a PDF header is shown")
+        checks.check("Not a PDF" in (page.text_content("#mdStatus") or ""), "no refusal for a file that is no PDF")
+
+        # --- the renderer's cases, with the real markdown-it, DOMPurify and KaTeX ---
+        cases = page.evaluate(RENDER_CASES)
+        checks.check("<!-- editorial note --> retained." in cases["escaped"]["text"],
+                     f"escaped source text that reads like a comment was lost: {cases['escaped']['text']!r}")
+        checks.check("WBPIECE0WB" in cases["mark"]["text"] and cases["mark"]["math"] == 1,
+                     f"source text like a mark changed the formulas: {cases['mark']}")
+        checks.check(cases["mark"]["html"] == 1 and cases["mark"]["annotation"] == 1,
+                     f"KaTeX's HTML or MathML did not survive DOMPurify: {cases['mark']}")
+        checks.check(cases["inline"]["text"].strip() == "dk and more", f"inline comment: {cases['inline']['text']!r}")
+        checks.check(cases["line"]["text"].strip() == "Page text", f"comment line: {cases['line']['text']!r}")
+        checks.check(cases["backslash"]["text"].strip() == "ends in a backslash \\ next",
+                     f"comment after an escaped backslash: {cases['backslash']['text']!r}")
+        checks.check(cases["raw"]["scripts"] == 0, f"raw HTML became elements: {cases['raw']}")
+        checks.check(not errors, f"page errors: {errors}")
+        browser.close()
+
+
+def main() -> int:
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    shipped_dir = tempfile.mkdtemp(prefix="llm-workbench-shipped-")
+    shipped = Path(shipped_dir) / "settings.json"
+    shipped.write_bytes((REPO_ROOT / "config" / "settings.json").read_bytes())
+    server = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app",
+         "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
+        cwd=REPO_ROOT,
+        env={**os.environ, "LLM_WORKBENCH_SETTINGS_FILE": str(shipped)},
+    )
+    checks = Checks()
+    try:
+        wait_for_server(port)
+        verify(base, checks)
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+        shutil.rmtree(shipped_dir, ignore_errors=True)
+    if checks.problems:
+        print(f"\nPROBLEMS ({len(checks.problems)}):")
+        for problem in checks.problems:
+            print(f"  - {problem}")
+        return 1
+    print("\nOK: a late request does not replace a later one, source text stays text, the writer's")
+    print("    comments stay unseen, KaTeX survives DOMPurify, and only a PDF is shown and sent.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

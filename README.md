@@ -438,6 +438,18 @@ fetched, the retry after such a failure, and a menu with a single category in it
 It runs the workbench against the shipped `config/settings.json`, so a machine
 that switched categories off in `config/local.json` does not hide routes from it.
 
+The PDF to Markdown view has one of the same kind, which answers every
+translation-services call itself:
+
+```bash
+./.venv/bin/python tests/browser/check_pdf_markdown_view.py
+```
+
+It checks that a request that answers late does not replace a later upload, that
+source text which reads like a comment of the writer stays text, that KaTeX's
+output survives DOMPurify, and that a file without a PDF header is neither shown
+nor sent.
+
 ## License
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
