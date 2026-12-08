@@ -13,7 +13,7 @@ import { publishWorkflowBusy } from '../../shared/workflow-activity.js';
 const POLL_INTERVAL_MS = 900;
 const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled']);
 const DISPLAY_MATH = /^\$\$\n([\s\S]*?)\n\$\$$/gm;
-const COMMENT = /<!--\s*([\s\S]*?)\s*-->/g;
+const COMMENT = /<!--[\s\S]*?-->/g;
 
 export function createPdfMarkdownView() {
   const container = document.createElement('div');
@@ -244,13 +244,14 @@ export function createPdfMarkdownView() {
   return container;
 }
 
-// The Markdown as HTML: each $$ block set by KaTeX, each comment the writer left (a page, a
-// formula kept as source text) shown as a note, the rest by markdown-it and DOMPurify.
+// The Markdown as HTML: each $$ block set by KaTeX, the rest by markdown-it and DOMPurify. The
+// comments the writer left (a page, a formula kept as source text) stay unseen, as in any
+// Markdown viewer; the formula table shows what became of each formula the route chose.
 export function renderMarkdown(text) {
   const pieces = [];
-  const keep = (piece) => `WBPIECE${pieces.push(piece) - 1}WB`;
-  let source = String(text || '').replace(DISPLAY_MATH, (_match, latex) => `\n\n${keep({ math: latex })}\n\n`);
-  source = source.replace(COMMENT, (_match, note) => keep({ note }));
+  const keep = (latex) => `WBPIECE${pieces.push(latex) - 1}WB`;
+  let source = String(text || '').replace(DISPLAY_MATH, (_match, latex) => `\n\n${keep(latex)}\n\n`);
+  source = source.replace(COMMENT, '');
   const markdown = window.markdownit({ html: false, linkify: true });
   const html = window.DOMPurify.sanitize(markdown.render(source));
   return html
@@ -258,9 +259,8 @@ export function renderMarkdown(text) {
     .replace(/WBPIECE(\d+)WB/g, (_match, index) => pieceHtml(pieces[Number(index)]));
 }
 
-function pieceHtml(piece) {
-  if (piece.math !== undefined) return `<div class="pdf-markdown-math">${mathHtml(piece.math)}</div>`;
-  return `<span class="pdf-markdown-note">${escapeHtml(piece.note)}</span>`;
+function pieceHtml(latex) {
+  return `<div class="pdf-markdown-math">${mathHtml(latex)}</div>`;
 }
 
 function mathHtml(latex) {
