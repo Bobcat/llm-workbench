@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
 from unittest import mock
 
@@ -27,4 +28,20 @@ class PdfTranslationApiTests(unittest.TestCase):
             path="/v1/pdf-requests/req_pdf/rerender",
             payload={"page_scale": 0.9},
             timeout=60.0,
+        )
+
+    def test_a_markdown_request_goes_to_the_pdf_markdown_route(self) -> None:
+        upload = mock.Mock(filename="paper.pdf", content_type="application/pdf")
+        upload.read = mock.AsyncMock(return_value=b"%PDF-1.4")
+        with mock.patch.object(pdf, "_submit_document_multipart", return_value={"request_id": "md"}) as submit:
+            result = asyncio.run(pdf.submit_markdown_request(request_json='{"request_id": "md"}', document_file=upload))
+
+        self.assertEqual(result, {"request_id": "md"})
+        submit.assert_called_once_with(
+            path="/v1/pdf-markdown-requests",
+            request_json='{"request_id": "md"}',
+            filename="paper.pdf",
+            content_type="application/pdf",
+            document_bytes=b"%PDF-1.4",
+            timeout=120.0,
         )
