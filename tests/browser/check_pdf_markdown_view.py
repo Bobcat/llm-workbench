@@ -11,8 +11,9 @@ It checks that:
 
 - the Markdown of a request that answers late never replaces that of a later upload;
 - source text that reads like a comment of the writer, or like a mark of the renderer, stays
-  text, while the writer's own comments stay unseen and its $$ block is set by KaTeX, through
-  the real markdown-it, DOMPurify and KaTeX;
+  text, while the writer's own comments stay unseen and its $$ block and its $…$ in a line are
+  set by KaTeX, beside a sum of money, marks, a link and a hard line break, through the real
+  markdown-it, DOMPurify and KaTeX;
 - a file without a PDF header is neither shown nor sent, and the preview of a PDF is of the PDF
   type.
 
@@ -51,6 +52,10 @@ async () => {
       html: box.querySelectorAll('.katex-html').length,
       annotation: box.querySelectorAll('annotation').length,
       scripts: box.querySelectorAll('script, iframe, object').length,
+      inlineMath: box.querySelectorAll('.katex').length - box.querySelectorAll('.katex-display').length,
+      links: box.querySelectorAll('a[href]').length,
+      breaks: box.querySelectorAll('br').length,
+      plain: (() => { box.querySelectorAll('.katex').forEach((node) => node.replaceWith('[math]')); return box.textContent; })(),
     };
   };
   return {
@@ -60,6 +65,10 @@ async () => {
     line: read('<!-- page 2 -->\\n\\nPage text\\n'),
     backslash: read('ends in a backslash \\\\\\\\<!-- formula, not decoded --> next\\n'),
     raw: read('\\\\<img src=x onerror=alert(1)> and <script>alert(1)</script>\\n'),
+    money: read('It costs \\\\$5 for $x_{1}$, or \\\\$7.\\n'),
+    beside: read('a$b$c, ($d$); $\\\\mathrm{max}$.\\n'),
+    link: read('See https://example.org/a_b for $a$ and $c$\\n'),
+    hard: read('one $a$  \\ntwo $b$\\n'),
   };
 }
 """
@@ -152,6 +161,16 @@ def verify(base: str, checks: Checks) -> None:
         checks.check(cases["backslash"]["text"].strip() == "ends in a backslash \\ next",
                      f"comment after an escaped backslash: {cases['backslash']['text']!r}")
         checks.check(cases["raw"]["scripts"] == 0, f"raw HTML became elements: {cases['raw']}")
+        # Inline formulas: a $ of source text stays text, and a formula sits against letters,
+        # marks, a link and a hard line break.
+        checks.check(cases["money"]["plain"].strip() == "It costs $5 for [math], or $7."
+                     and cases["money"]["inlineMath"] == 1, f"a sum of money: {cases['money']}")
+        checks.check(cases["beside"]["plain"].strip() == "a[math]c, ([math]); [math]."
+                     and cases["beside"]["inlineMath"] == 3, f"letters and marks beside: {cases['beside']}")
+        checks.check(cases["link"]["links"] == 1 and cases["link"]["inlineMath"] == 2
+                     and "https://example.org/a_b" in cases["link"]["plain"], f"a link in the line: {cases['link']}")
+        checks.check(cases["hard"]["breaks"] == 1 and cases["hard"]["inlineMath"] == 2,
+                     f"a hard line break: {cases['hard']}")
         checks.check(not errors, f"page errors: {errors}")
         browser.close()
 
@@ -185,7 +204,8 @@ def main() -> int:
             print(f"  - {problem}")
         return 1
     print("\nOK: a late request does not replace a later one, source text stays text, the writer's")
-    print("    comments stay unseen, KaTeX survives DOMPurify, and only a PDF is shown and sent.")
+    print("    comments stay unseen, its display and inline formulas are set by KaTeX and survive")
+    print("    DOMPurify, and only a PDF is shown and sent.")
     return 0
 
 

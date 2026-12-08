@@ -9,9 +9,9 @@ import { publishWorkflowBusy } from '../../shared/workflow-activity.js';
 // formula the route chose for the model.
 //
 // The Markdown is parsed by markdown-it with rules for what the writer itself writes: a $$ block
-// is a display formula, set by KaTeX, and a comment stays unseen. The writer escapes every $ and
-// < of source text, and markdown-it's escape rule reads those before these rules do, so source
-// text never reads as either. DOMPurify cleans the whole HTML, KaTeX's with it. Only a file with
+// is a display formula and $…$ in a line an inline one, both set by KaTeX, and a comment stays
+// unseen. The writer escapes every $ and < of source text, and markdown-it's escape rule reads
+// those before these rules do, so source text never reads as any of them. DOMPurify cleans the whole HTML, KaTeX's with it. Only a file with
 // a PDF header is shown and sent, and its preview is always of the PDF type: the browser's PDF
 // viewer shows it, never as a page of this origin.
 
@@ -81,7 +81,7 @@ export function createPdfMarkdownView() {
           </section>
 
           <section class="pdf-markdown-formulas" id="mdFormulas" hidden>
-            <h3>Formulas the route chose for the model</h3>
+            <h3>Formulas the route chose</h3>
             <table class="pdf-markdown-formula-table">
               <thead><tr><th>Page</th><th>Row</th><th>Model's answer</th><th>Gate</th><th>Written</th></tr></thead>
               <tbody id="mdFormulaRows"></tbody>
@@ -253,7 +253,7 @@ export function createPdfMarkdownView() {
     formulaRows.innerHTML = readings.map((reading) => `
       <tr class="${reading.latex ? 'is-taken' : 'is-fallback'}">
         <td>${escapeHtml(String(reading.page))}</td>
-        <td>${escapeHtml(String(reading.row))}</td>
+        <td>${reading.row === null ? '<span class="pdf-markdown-note" title="One glyph: its own reading is its answer, and no model was asked">—</span>' : escapeHtml(String(reading.row))}</td>
         <td><code>${escapeHtml(reading.answer ?? '—')}</code></td>
         <td>${reading.latex ? 'taken' : escapeHtml(reading.fallback || '')}</td>
         <td>${reading.latex ? window.DOMPurify.sanitize(mathHtml(reading.latex), PURIFY) : '<span class="pdf-markdown-note">source text</span>'}</td>
@@ -292,8 +292,10 @@ function markdownParser() {
   parser.block.ruler.before('fence', 'writer_display_math', displayMath);
   parser.block.ruler.before('fence', 'writer_comment_line', commentLine, { alt: ['paragraph'] });
   parser.inline.ruler.before('autolink', 'writer_comment', inlineComment);
+  parser.inline.ruler.before('escape', 'writer_inline_math', inlineMath);
   parser.renderer.rules.writer_display_math = (tokens, index) =>
     `<div class="pdf-markdown-math">${mathHtml(tokens[index].content)}</div>\n`;
+  parser.renderer.rules.writer_inline_math = (tokens, index) => mathHtml(tokens[index].content, false);
   return parser;
 }
 
@@ -333,14 +335,25 @@ function inlineComment(state) {
   return true;
 }
 
+// $, the LaTeX, $ within a line: the writer's inline formula. The gate's LaTeX holds no $.
+function inlineMath(state, silent) {
+  if (state.src[state.pos] !== '$') return false;
+  const end = state.src.indexOf('$', state.pos + 1);
+  const newline = state.src.indexOf('\n', state.pos);
+  if (end <= state.pos + 1 || (newline >= 0 && newline < end)) return false;
+  if (!silent) state.push('writer_inline_math', 'span', 0).content = state.src.slice(state.pos + 1, end);
+  state.pos = end + 1;
+  return true;
+}
+
 async function isPdf(file) {
   const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
   return String.fromCharCode(...head).includes(PDF_HEADER);
 }
 
-function mathHtml(latex) {
+function mathHtml(latex, displayMode = true) {
   try {
-    return window.katex.renderToString(latex, { displayMode: true, throwOnError: true, trust: false });
+    return window.katex.renderToString(latex, { displayMode, throwOnError: true, trust: false });
   } catch (error) {
     return `<pre class="pdf-markdown-math-error">${escapeHtml(latex)}\n${escapeHtml(String(error.message || error))}</pre>`;
   }
