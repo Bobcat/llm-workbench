@@ -37,6 +37,7 @@ export function createPdfMarkdownView() {
                 <span class="pdf-markdown-summary" id="mdSummary"></span>
               </div>
               <div class="translation-requests-bar-right translation-requests-loaded-only">
+                <button type="button" id="mdReview" class="pdf-translation-download" title="Make a review set of this run's formulas, for the Formula review view" hidden>Review formulas</button>
                 <a id="mdDownload" class="pdf-translation-download" download hidden>Download Markdown</a>
                 <button type="button" id="mdReset" class="translation-requests-reset" title="Choose another PDF" aria-label="Choose another PDF">✕</button>
               </div>
@@ -103,6 +104,7 @@ export function createPdfMarkdownView() {
   const status = $('mdStatus');
   const summary = $('mdSummary');
   const download = $('mdDownload');
+  const review = $('mdReview');
   const formulas = $('mdFormulas');
   const formulaRows = $('mdFormulaRows');
 
@@ -141,6 +143,7 @@ export function createPdfMarkdownView() {
     output.innerHTML = '';
     pending.hidden = true;
     download.hidden = true;
+    review.hidden = true;
     formulas.hidden = true;
     formulaRows.innerHTML = '';
     summary.textContent = '';
@@ -241,6 +244,8 @@ export function createPdfMarkdownView() {
       download.hidden = false;
       renderFormulas(record.readings || []);
       const recognition = report.recognition || {};
+      // Only a run the model read has answers to review (translation-services' decision 31).
+      review.hidden = !recognition.model;
       summary.textContent = recognition.model
         ? `${recognition.formulas_taken} of ${recognition.formulas_chosen} chosen formulas as LaTeX (${recognition.model})`
         : 'No formula model: every formula keeps its source text';
@@ -275,6 +280,21 @@ export function createPdfMarkdownView() {
     if (file) submit(file);
   });
   container.querySelector('#mdReset').addEventListener('click', reset);
+  review.addEventListener('click', async () => {
+    const mine = generation;
+    const id = requestId;
+    review.disabled = true;
+    try {
+      const built = await api.buildFormulaReviewSet(id);
+      if (mine !== generation) return;
+      setStatus(`Review set ${built.id}: ${built.items} formulas, in Formula review`);
+    } catch (error) {
+      if (mine !== generation) return;
+      setStatus(formatApiError(error), true);
+    } finally {
+      review.disabled = false;
+    }
+  });
 
   container.__onActivate = () => startPolling();
   container.__onDeactivate = () => stopPolling();

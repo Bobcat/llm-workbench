@@ -260,5 +260,33 @@ export const api = {
 
   async getTranslationStatus() {
     return fetchJson('/api/translation/status');
+  },
+
+  async listFormulaReviewSets() {
+    return fetchJson('/api/formula-review/sets');
+  },
+
+  async buildFormulaReviewSet(requestId) {
+    return fetchJson('/api/formula-review/sets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: requestId }),
+    });
+  },
+
+  async getFormulaReviewSet(setId) {
+    return fetchJson(`/api/formula-review/sets/${encodeURIComponent(setId)}`);
+  },
+
+  formulaReviewCropUrl(setId, itemId) {
+    return `/api/formula-review/sets/${encodeURIComponent(setId)}/crops/${encodeURIComponent(itemId)}`;
+  },
+
+  async judgeFormulaReviewItem(setId, itemId, verdict) {
+    return fetchJson(`/api/formula-review/sets/${encodeURIComponent(setId)}/items/${encodeURIComponent(itemId)}/verdict`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verdict }),
+    });
   }
 };

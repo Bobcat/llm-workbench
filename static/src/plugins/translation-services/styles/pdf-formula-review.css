@@ -1,0 +1,120 @@
+/* The Formula review view: a formula's crop of the source beside what the download shows of it,
+   both on paper, black on white, so the two compare as they print; the person's verdict under them. */
+
+.pdf-formula-review-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+.pdf-formula-review-view .pdf-formula-review-bar,
+.pdf-formula-review-view .pdf-formula-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pdf-formula-review-view .pdf-formula-review-bar select {
+  max-width: 100%;
+}
+
+.pdf-formula-review-view .pdf-formula-review-position,
+.pdf-formula-review-view .pdf-formula-review-muted,
+.pdf-formula-review-view .pdf-formula-review-meta {
+  font-size: 0.85rem;
+  color: var(--text-secondary, #666);
+}
+
+.pdf-formula-review-view .pdf-formula-review-score {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.pdf-formula-review-view .pdf-formula-review-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.75rem;
+}
+
+.pdf-formula-review-view figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.pdf-formula-review-view figcaption {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #666);
+}
+
+.pdf-formula-review-view figure > img,
+.pdf-formula-review-view .pdf-formula-review-render {
+  box-sizing: border-box;
+  min-height: 6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  border-radius: 0.4rem;
+  background: #fff;
+  color: #111;
+}
+
+.pdf-formula-review-view figure > img {
+  max-width: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.pdf-formula-review-view .pdf-formula-review-render {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: auto;
+  font-size: 1.35rem;
+}
+
+.pdf-formula-review-view .pdf-formula-review-latex {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.4rem;
+  background: var(--surface-muted, rgba(127, 127, 127, 0.12));
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.85rem;
+}
+
+.pdf-formula-review-view .pdf-formula-review-spacer {
+  flex: 1;
+}
+
+.pdf-formula-review-view kbd {
+  margin-left: 0.25rem;
+  padding: 0 0.3rem;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+}
+
+.pdf-formula-review-view .pdf-formula-review-verdict {
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  border-radius: 0.4rem;
+  background: var(--surface-muted, rgba(127, 127, 127, 0.12));
+}
+
+.pdf-formula-review-view .pdf-formula-review-verdict[data-verdict="right"] {
+  color: var(--success, #067647);
+}
+
+.pdf-formula-review-view .pdf-formula-review-verdict[data-verdict="wrong"] {
+  color: var(--danger, #b42318);
+}
+
+.pdf-formula-review-view .pdf-markdown-math-error {
+  color: var(--danger, #b42318);
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+}

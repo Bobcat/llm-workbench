@@ -275,6 +275,14 @@ PLUGINS: tuple[Plugin, ...] = (
                 factory="createPdfMarkdownView",
             ),
             View(
+                id="pdf-formula-review",
+                route="pdf-formula-review",
+                name="Formula review",
+                icon="search",
+                module="src/workflows/pdf-formula-review/index.js",
+                factory="createPdfFormulaReviewView",
+            ),
+            View(
                 id="pdf-translation-regression",
                 route="pdf-translation-regression",
                 name="PDF regression testing",
@@ -310,6 +318,7 @@ PLUGINS: tuple[Plugin, ...] = (
         styles=(
             "src/plugins/translation-services/styles/pdf-translation.css",
             "src/plugins/translation-services/styles/pdf-markdown.css",
+            "src/plugins/translation-services/styles/pdf-formula-review.css",
             "src/plugins/translation-services/styles/pdf-translation-regression.css",
             "src/plugins/translation-services/styles/pdf-testing.css",
             "src/plugins/translation-services/styles/pdf-anatomy.css",

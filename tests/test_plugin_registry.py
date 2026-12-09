@@ -99,6 +99,7 @@ EXPECTED_SIDEBAR: list[tuple[str, list[tuple]]] = [
         ("image-translation-regression", "Image regression testing", "clipboard-check", True, None, ("translation-regression",)),
         ("pdf-translation", "PDF translation", "file-text", True, None, ()),
         ("pdf-markdown", "PDF to Markdown", "file-text", True, None, ()),
+        ("pdf-formula-review", "Formula review", "search", True, None, ()),
         ("pdf-translation-regression", "PDF regression testing", "clipboard-check", True, None, ()),
         ("pdf-testing", "PDF benchmark", "gauge", True, None, ()),
         ("pdf-anatomy", "PDF anatomy", "venetian-mask", True, None, ()),
