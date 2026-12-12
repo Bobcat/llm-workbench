@@ -17,7 +17,8 @@ It checks that:
   markdown-it, DOMPurify and KaTeX;
 - the writer's table is a table, its spans kept, its cells' text read back from the writer's
   entities, a formula in a cell set by KaTeX beside a dollar of source text, a line break and a
-  link with its destination; a table in any other form stays text;
+  link with its destination; a table in another form stays text, as do an img tag and a script
+  tag of source text;
 - a file without a PDF header is neither shown nor sent, and the preview of a PDF is of the PDF
   type.
 
@@ -202,7 +203,9 @@ def verify(base: str, checks: Checks) -> None:
         checks.check(cases["line"]["text"].strip() == "Page text", f"comment line: {cases['line']['text']!r}")
         checks.check(cases["backslash"]["text"].strip() == "ends in a backslash \\ next",
                      f"comment after an escaped backslash: {cases['backslash']['text']!r}")
-        checks.check(cases["raw"]["scripts"] == 0, f"raw HTML became elements: {cases['raw']}")
+        checks.check(cases["raw"]["scripts"] == 0
+                     and "<img src=x onerror=alert(1)> and <script>alert(1)</script>" in cases["raw"]["text"],
+                     f"raw HTML became elements or was lost: {cases['raw']}")
         # Inline formulas: a $ of source text stays text, and a formula sits against letters,
         # marks, a link and a hard line break.
         checks.check(cases["money"]["plain"].strip() == "It costs $5 for [math], or $7."
@@ -257,8 +260,8 @@ def main() -> int:
     print("\nOK: a late request does not replace a later one, nor does its slow poll hold it up,")
     print("    source text stays text, the writer's")
     print("    comments stay unseen, its display and inline formulas are set by KaTeX and survive")
-    print("    DOMPurify, the writer's table is a table and no other HTML is, and only a PDF is")
-    print("    shown and sent.")
+    print("    DOMPurify, the writer's table is a table while a table in another form, an img and")
+    print("    a script stay text, and only a PDF is shown and sent.")
     return 0
 
 

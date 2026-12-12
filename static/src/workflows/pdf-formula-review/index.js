@@ -3,9 +3,10 @@ import { escapeHtml, formatApiError } from '../../shared/ui-helpers.js';
 
 // The Formula review view: translation-services' check of its formula gate by a person (its design,
 // decision 31). A review set is one PDF-to-Markdown run; each item is a formula the run sent to the
-// model, its crop of the source page beside what the download shows of it: the gate's LaTeX where it
-// took the formula, the model's answer where it refused it against or without evidence. KaTeX sets
-// both as the PDF to Markdown view does. The person says whether the two show the same formula:
+// model, its crop of the source page beside the LaTeX to judge: the gate's where it took the formula,
+// the model's answer where the gate refused it against or without evidence. KaTeX sets both as the PDF
+// to Markdown view does; a taken inline number is still written as its source text in the download.
+// An answer for a set that is no longer shown changes only that set. The person says whether the two show the same formula:
 // right (J), wrong (F) or unclear (U); Backspace takes a verdict away, and ← and → walk the items.
 // A verdict goes to translation-services at once, and holds there for that crop and that LaTeX.
 
@@ -43,7 +44,7 @@ export function createPdfFormulaReviewView() {
       <div class="pdf-formula-review-meta" id="frMeta"></div>
       <div class="pdf-formula-review-pair">
         <figure><figcaption>Source</figcaption><img id="frCrop" alt="The formula's crop of the source page"></figure>
-        <figure><figcaption>Download</figcaption><div id="frRender" class="pdf-formula-review-render"></div></figure>
+        <figure><figcaption id="frRenderCaption"></figcaption><div id="frRender" class="pdf-formula-review-render"></div></figure>
       </div>
       <pre class="pdf-formula-review-latex" id="frLatex"></pre>
       <div class="pdf-formula-review-actions">
@@ -65,6 +66,7 @@ export function createPdfFormulaReviewView() {
   let current = null; // the set shown, with its items and score
   let place = 0; // the item shown, by its place in the set
   let sending = false;
+  let generation = 0; // the latest load; an answer to an older one is dropped
 
   function setStatus(text, isError = false) {
     status.textContent = text || '';
@@ -78,30 +80,35 @@ export function createPdfFormulaReviewView() {
   }
 
   async function loadSets(selected) {
+    const mine = ++generation;
     try {
       const { sets } = await api.listFormulaReviewSets();
+      if (mine !== generation) return;
       setSelect.innerHTML = sets.length
         ? sets.map((entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(describe(entry))}</option>`).join('')
         : '<option value="">No review sets yet: make one from a run in PDF to Markdown</option>';
       if (selected && sets.some((entry) => entry.id === selected)) setSelect.value = selected;
       await loadSet(setSelect.value);
     } catch (error) {
-      setStatus(formatApiError(error), true);
+      if (mine === generation) setStatus(formatApiError(error), true);
     }
   }
 
   async function loadSet(setId) {
+    const mine = ++generation;
     current = null;
     $('frItem').hidden = true;
     $('frScore').textContent = '';
     if (!setId) return;
     try {
-      current = await api.getFormulaReviewSet(setId);
+      const set = await api.getFormulaReviewSet(setId);
+      if (mine !== generation) return;
+      current = set;
       place = firstFrom(0);
       setStatus('');
       show();
     } catch (error) {
-      setStatus(formatApiError(error), true);
+      if (mine === generation) setStatus(formatApiError(error), true);
     }
   }
 
@@ -133,6 +140,7 @@ export function createPdfFormulaReviewView() {
     }
     $('frItem').hidden = false;
     $('frCrop').src = api.formulaReviewCropUrl(current.id, item.id);
+    $('frRenderCaption').textContent = item.kind === 'taken' ? 'Accepted LaTeX' : 'Model answer (refused)';
     $('frRender').innerHTML = window.DOMPurify.sanitize(mathHtml(item.shown, item.display), PURIFY);
     $('frLatex').textContent = item.kind === 'taken' && item.answer && item.answer !== item.shown
       ? `${item.shown}\nmodel: ${item.answer}` : item.shown;
@@ -155,13 +163,15 @@ export function createPdfFormulaReviewView() {
   }
 
   async function judge(verdict) {
-    const item = current && place >= 0 ? current.items[place] : null;
+    const set = current;
+    const item = set && place >= 0 ? set.items[place] : null;
     if (!item || sending) return;
     sending = true;
     try {
-      const judged = await api.judgeFormulaReviewItem(current.id, item.id, verdict || null);
+      const judged = await api.judgeFormulaReviewItem(set.id, item.id, verdict || null);
       item.verdict = judged.verdict;
-      current.score = judged.score;
+      set.score = judged.score;
+      if (set !== current) return;
       setStatus('');
       if (verdict) {
         // On to the next item the view keeps; in the open view this one has just left it.
@@ -170,7 +180,7 @@ export function createPdfFormulaReviewView() {
       }
       show();
     } catch (error) {
-      setStatus(formatApiError(error), true);
+      if (set === current) setStatus(formatApiError(error), true);
     } finally {
       sending = false;
     }

@@ -448,8 +448,8 @@ translation-services call itself:
 It checks that a request that answers late does not replace a later upload, that
 source text which reads like a comment of the writer stays text, that KaTeX's
 output survives DOMPurify, that the writer's HTML table is shown as a table while
-any other HTML stays text, and that a file without a PDF header is neither shown
-nor sent.
+a table in another form, an img tag and a script tag stay text, and that a file
+without a PDF header is neither shown nor sent.
 
 ## License
 
