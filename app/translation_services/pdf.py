@@ -50,6 +50,24 @@ async def submit_request(
     )
 
 
+@router.post("/markdown-requests")
+async def submit_markdown_request(
+    request_json: str = Form(...),
+    document_file: UploadFile = File(...),
+) -> dict:
+    """A PDF for its Markdown: translation-services' ``pdf_to_markdown`` task. Its lifecycle and
+    artifacts are read through the request routes below, as a PDF translation's are."""
+    document_bytes = await document_file.read()
+    return _submit_document_multipart(
+        path="/v1/pdf-markdown-requests",
+        request_json=request_json,
+        filename=str(document_file.filename or "document.pdf"),
+        content_type=str(document_file.content_type or "application/pdf"),
+        document_bytes=document_bytes,
+        timeout=120.0,
+    )
+
+
 @router.get("/requests/{request_id}")
 def get_request(request_id: str) -> dict:
     safe_request_id = parse.quote(request_id, safe="")

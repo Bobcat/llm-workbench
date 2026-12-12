@@ -9,6 +9,16 @@ export const api = {
     return fetchJson(`/api/pdf-translation/requests/${encodeURIComponent(requestId)}/artifacts/${encodeURIComponent(artifact)}`, options);
   },
 
+  pdfArtifactUrl(requestId, artifact) {
+    return `/api/pdf-translation/requests/${encodeURIComponent(requestId)}/artifacts/${encodeURIComponent(artifact)}`;
+  },
+
+  async getPdfArtifactText(requestId, artifact) {
+    const response = await fetch(this.pdfArtifactUrl(requestId, artifact));
+    if (!response.ok) throw new Error(`artifact ${artifact}: HTTP ${response.status}`);
+    return response.text();
+  },
+
   async testTranslationPrompt(payload) {
     return fetchJson('/api/prompts/test-translation', {
       method: 'POST',
@@ -52,6 +62,13 @@ export const api = {
 
   async submitPdfRequest(formData) {
     return fetchJson('/api/pdf-translation/requests', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  async submitPdfMarkdownRequest(formData) {
+    return fetchJson('/api/pdf-translation/markdown-requests', {
       method: 'POST',
       body: formData,
     });
@@ -243,5 +260,33 @@ export const api = {
 
   async getTranslationStatus() {
     return fetchJson('/api/translation/status');
+  },
+
+  async listFormulaReviewSets() {
+    return fetchJson('/api/formula-review/sets');
+  },
+
+  async buildFormulaReviewSet(requestId) {
+    return fetchJson('/api/formula-review/sets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: requestId }),
+    });
+  },
+
+  async getFormulaReviewSet(setId) {
+    return fetchJson(`/api/formula-review/sets/${encodeURIComponent(setId)}`);
+  },
+
+  formulaReviewCropUrl(setId, itemId) {
+    return `/api/formula-review/sets/${encodeURIComponent(setId)}/crops/${encodeURIComponent(itemId)}`;
+  },
+
+  async judgeFormulaReviewItem(setId, itemId, verdict) {
+    return fetchJson(`/api/formula-review/sets/${encodeURIComponent(setId)}/items/${encodeURIComponent(itemId)}/verdict`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verdict }),
+    });
   }
 };

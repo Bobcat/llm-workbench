@@ -55,6 +55,7 @@ These surfaces are expected to stay. Their UI can change.
 - `Image translation` submits image translation requests and inspects artifacts.
 - `Image translation regression` re-runs image translation fixtures and re-baselines approved changes (capture happens on the Image translation view).
 - `PDF translation` submits PDF translation requests, previews the translated document, and captures a completed run as a regression fixture.
+- `PDF to Markdown` submits a PDF with a text layer to translation-services' `pdf_to_markdown` task and shows the source beside its Markdown, with each display formula set by KaTeX where the gate took the model's LaTeX, and what became of each formula the route chose.
 - `PDF translation regression` re-runs document fixtures (replay + per-page diffs) and shows the benchmark-on-replay score against the accepted baseline.
 - `PDF testing` shows the PDF benchmark comparison matrix and imports external translations for scoring.
 - `Prompt Library` manages prompts used by translation services.
@@ -185,7 +186,7 @@ Main endpoint families:
 | `/api/image-pool/loras` | LoRA discovery for image generation. |
 | `/api/image-pool/training/*` | Dataset management, captioning, training start/stop, and training status. |
 | `/api/translation/*` | `translation-services` requests, prompts, artifacts, and regression fixtures. |
-| `/api/pdf-translation/*` | `translation-services` PDF translation requests and document artifacts. |
+| `/api/pdf-translation/*` | `translation-services` PDF translation requests and document artifacts, and PDF to Markdown requests (`/api/pdf-translation/markdown-requests`). |
 | `/api/pdf-benchmark/*` | `translation-services` PDF benchmark results, testset listing, and scoring runs. |
 | `/api/pdf-regression/*` | `translation-services` PDF document-regression fixtures: capture, replay, accept, artifacts. |
 | `/api/replay*` | Realtime translation replay sessions. |
@@ -436,6 +437,19 @@ browser: the loading placeholder, the error panel for a view that cannot be
 fetched, the retry after such a failure, and a menu with a single category in it.
 It runs the workbench against the shipped `config/settings.json`, so a machine
 that switched categories off in `config/local.json` does not hide routes from it.
+
+The PDF to Markdown view has one of the same kind, which answers every
+translation-services call itself:
+
+```bash
+./.venv/bin/python tests/browser/check_pdf_markdown_view.py
+```
+
+It checks that a request that answers late does not replace a later upload, that
+source text which reads like a comment of the writer stays text, that KaTeX's
+output survives DOMPurify, that the writer's HTML table is shown as a table while
+a table in another form, an img tag and a script tag stay text, and that a file
+without a PDF header is neither shown nor sent.
 
 ## License
 

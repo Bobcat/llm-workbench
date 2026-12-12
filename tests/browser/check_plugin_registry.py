@@ -44,7 +44,7 @@ EXPECTED_ROUTES = [
     "tts-pool-models",
     "image-pool-models", "image-generation", "image-lora-library", "image-train",
     "video-pool-models", "video-generation",
-    "image-translation", "image-translation-regression", "pdf-translation",
+    "image-translation", "image-translation-regression", "pdf-translation", "pdf-markdown",
     "pdf-translation-regression", "pdf-testing", "pdf-anatomy", "prompt-library",
     "icons",
 ]
