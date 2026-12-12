@@ -94,7 +94,7 @@ export function createPdfMarkdownView() {
           <section class="pdf-markdown-formulas" id="mdFormulas" hidden>
             <h3>Formulas the route chose</h3>
             <table class="pdf-markdown-formula-table">
-              <thead><tr><th>Page</th><th>Row</th><th>Model's answer</th><th>Gate</th><th>Accepted LaTeX</th></tr></thead>
+              <thead><tr><th>Page</th><th>Row</th><th>Reading</th><th>Gate</th><th>Accepted LaTeX</th></tr></thead>
               <tbody id="mdFormulaRows"></tbody>
             </table>
           </section>

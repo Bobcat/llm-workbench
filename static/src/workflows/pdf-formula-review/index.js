@@ -2,11 +2,13 @@ import { api } from '../../plugins/translation-services/api.js';
 import { escapeHtml, formatApiError } from '../../shared/ui-helpers.js';
 
 // The Formula review view: translation-services' check of its formula gate by a person (its design,
-// decision 31). A review set is one PDF-to-Markdown run; each item is a formula the run sent to the
-// model, its crop of the source page beside the LaTeX to judge: the gate's where it took the formula,
-// the model's answer where the gate refused it against or without evidence. KaTeX sets both as the PDF
+// decision 31). A review set is one PDF-to-Markdown run; each item is a formula the gate judged, its
+// crop of the source page beside the LaTeX to judge: the gate's where it took the formula, and where
+// it refused it against or without evidence the reading it refused, the model's answer or, for a unit
+// of one glyph that went to no model, the glyph's own reading. KaTeX sets both as the PDF
 // to Markdown view does; a taken inline number is still written as its source text in the download.
-// An answer for a set that is no longer shown changes only that set. The person says whether the two show the same formula:
+// An answer for a set that is no longer shown changes only that set, and a set is read only once a
+// verdict on its way is saved. The person says whether the two show the same formula:
 // right (J), wrong (F) or unclear (U); Backspace takes a verdict away, and ← and → walk the items.
 // A verdict goes to translation-services at once, and holds there for that crop and that LaTeX.
 
@@ -67,6 +69,7 @@ export function createPdfFormulaReviewView() {
   let place = 0; // the item shown, by its place in the set
   let sending = false;
   let generation = 0; // the latest load; an answer to an older one is dropped
+  let pending = Promise.resolve(); // settles once the verdict on its way is saved or failed
 
   function setStatus(text, isError = false) {
     status.textContent = text || '';
@@ -82,6 +85,7 @@ export function createPdfFormulaReviewView() {
   async function loadSets(selected) {
     const mine = ++generation;
     try {
+      await pending;
       const { sets } = await api.listFormulaReviewSets();
       if (mine !== generation) return;
       setSelect.innerHTML = sets.length
@@ -101,6 +105,7 @@ export function createPdfFormulaReviewView() {
     $('frScore').textContent = '';
     if (!setId) return;
     try {
+      await pending;
       const set = await api.getFormulaReviewSet(setId);
       if (mine !== generation) return;
       current = set;
@@ -140,7 +145,8 @@ export function createPdfFormulaReviewView() {
     }
     $('frItem').hidden = false;
     $('frCrop').src = api.formulaReviewCropUrl(current.id, item.id);
-    $('frRenderCaption').textContent = item.kind === 'taken' ? 'Accepted LaTeX' : 'Model answer (refused)';
+    $('frRenderCaption').textContent = item.kind === 'taken' ? 'Accepted LaTeX'
+      : item.one_glyph ? 'Glyph reading (refused)' : 'Model answer (refused)';
     $('frRender').innerHTML = window.DOMPurify.sanitize(mathHtml(item.shown, item.display), PURIFY);
     $('frLatex').textContent = item.kind === 'taken' && item.answer && item.answer !== item.shown
       ? `${item.shown}\nmodel: ${item.answer}` : item.shown;
@@ -167,6 +173,8 @@ export function createPdfFormulaReviewView() {
     const item = set && place >= 0 ? set.items[place] : null;
     if (!item || sending) return;
     sending = true;
+    let saved;
+    pending = new Promise((resolve) => { saved = resolve; });
     try {
       const judged = await api.judgeFormulaReviewItem(set.id, item.id, verdict || null);
       item.verdict = judged.verdict;
@@ -183,6 +191,7 @@ export function createPdfFormulaReviewView() {
       if (set === current) setStatus(formatApiError(error), true);
     } finally {
       sending = false;
+      saved();
     }
   }
 
