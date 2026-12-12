@@ -15,6 +15,9 @@ It checks that:
   text, while the writer's own comments stay unseen and its $$ block and its $…$ in a line are
   set by KaTeX, beside a sum of money, marks, a link and a hard line break, through the real
   markdown-it, DOMPurify and KaTeX;
+- the writer's table is a table, its spans kept, its cells' text read back from the writer's
+  entities, a formula in a cell set by KaTeX beside a dollar of source text, a line break and a
+  link with its destination; a table in any other form stays text;
 - a file without a PDF header is neither shown nor sent, and the preview of a PDF is of the PDF
   type.
 
@@ -56,6 +59,10 @@ async () => {
       inlineMath: box.querySelectorAll('.katex').length - box.querySelectorAll('.katex-display').length,
       links: box.querySelectorAll('a[href]').length,
       breaks: box.querySelectorAll('br').length,
+      cells: box.querySelectorAll('td').length,
+      rowspans: [...box.querySelectorAll('td[rowspan]')].map((cell) => cell.getAttribute('rowspan')),
+      hrefs: [...box.querySelectorAll('a[href]')].map((link) => link.getAttribute('href')),
+      bold: box.querySelectorAll('b').length,
       plain: (() => { box.querySelectorAll('.katex').forEach((node) => node.replaceWith('[math]')); return box.textContent; })(),
     };
   };
@@ -70,6 +77,10 @@ async () => {
     beside: read('a$b$c, ($d$); $\\\\mathrm{max}$.\\n'),
     link: read('See https://example.org/a_b for $a$ and $c$\\n'),
     hard: read('one $a$  \\ntwo $b$\\n'),
+    table: read('<table>\\n<tr><td rowspan="2">R&amp;D &lt;b&gt; &#36;5<br>next $x&lt;1$'
+                + '<a href="https://example.org/a%0Ab?q=1&amp;r=&quot;s&quot;">here</a></td><td>b</td></tr>\\n'
+                + '<tr><td></td></tr>\\n</table>\\n'),
+    foreign: read('<table>\\n<tr><td onclick="x">a</td></tr>\\n</table>\\n'),
   };
 }
 """
@@ -196,6 +207,15 @@ def verify(base: str, checks: Checks) -> None:
         # marks, a link and a hard line break.
         checks.check(cases["money"]["plain"].strip() == "It costs $5 for [math], or $7."
                      and cases["money"]["inlineMath"] == 1, f"a sum of money: {cases['money']}")
+        # The writer's table, and a table in another form.
+        table = cases["table"]
+        checks.check(table["cells"] == 3 and table["rowspans"] == ["2"] and table["bold"] == 0
+                     and table["inlineMath"] == 1 and table["breaks"] == 1
+                     and table["hrefs"] == ['https://example.org/a%0Ab?q=1&r="s"']
+                     and table["plain"].replace("\n", "") == "R&D <b> $5next [math]hereb",
+                     f"the writer's table: {table}")
+        checks.check(cases["foreign"]["cells"] == 0 and "<td onclick" in cases["foreign"]["text"],
+                     f"a table in another form became elements: {cases['foreign']}")
         checks.check(cases["beside"]["plain"].strip() == "a[math]c, ([math]); [math]."
                      and cases["beside"]["inlineMath"] == 3, f"letters and marks beside: {cases['beside']}")
         checks.check(cases["link"]["links"] == 1 and cases["link"]["inlineMath"] == 2
@@ -237,7 +257,8 @@ def main() -> int:
     print("\nOK: a late request does not replace a later one, nor does its slow poll hold it up,")
     print("    source text stays text, the writer's")
     print("    comments stay unseen, its display and inline formulas are set by KaTeX and survive")
-    print("    DOMPurify, and only a PDF is shown and sent.")
+    print("    DOMPurify, the writer's table is a table and no other HTML is, and only a PDF is")
+    print("    shown and sent.")
     return 0
 
 

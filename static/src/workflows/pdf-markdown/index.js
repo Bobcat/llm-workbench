@@ -11,7 +11,11 @@ import { publishWorkflowBusy } from '../../shared/workflow-activity.js';
 // The Markdown is parsed by markdown-it with rules for what the writer itself writes: a $$ block
 // is a display formula and $…$ in a line an inline one, both set by KaTeX, and a comment stays
 // unseen. The writer escapes every $ and < of source text, and markdown-it's escape rule reads
-// those before these rules do, so source text never reads as any of them. DOMPurify cleans the whole HTML, KaTeX's with it. Only a file with
+// those before these rules do, so source text never reads as any of them. A table is the
+// writer's HTML block (tables design 5.6): markdown-it reads no HTML, so a rule takes exactly the
+// writer's form, its rows and cells with their spans, and in a cell text with the writer's
+// entities, line breaks, links, $…$ formulas and comments; it builds the table itself, the text
+// escaped again. Any other HTML stays text. DOMPurify cleans the whole HTML, KaTeX's with it. Only a file with
 // a PDF header is shown and sent, and its preview is always of the PDF type: the browser's PDF
 // viewer shows it, never as a page of this origin.
 
@@ -21,6 +25,12 @@ const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled']);
 const PURIFY = { ADD_TAGS: ['semantics', 'annotation'], ADD_ATTR: ['encoding'] };
 // A line that is one comment and nothing else, the comment holding no end of a comment.
 const COMMENT_LINE = /^<!--(?:(?!-->)[^\n])*-->$/;
+// The writer's table: a row is one line of cells, a cell its spans and its content.
+const TABLE_ROW = /^<tr>((?:<td(?: rowspan="[1-9]\d*")?(?: colspan="[1-9]\d*")?>.*?<\/td>)*)<\/tr>$/;
+const TABLE_CELL = /<td(?: rowspan="([1-9]\d*)")?(?: colspan="([1-9]\d*)")?>(.*?)<\/td>/g;
+// In a cell: a formula, a line break, a link's start and end, a comment; the rest is text.
+const CELL_PART = /(\$[^$]*\$)|(<br>)|<a href="([^"<>]*)">|(<\/a>)|(<!--(?:(?!-->).)*-->)/g;
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#36;': '$' };
 // A PDF reader looks for the header in the first kilobyte.
 const PDF_HEADER = '%PDF-';
 
@@ -313,11 +323,13 @@ function markdownParser() {
   parser = window.markdownit({ html: false, linkify: true });
   parser.block.ruler.before('fence', 'writer_display_math', displayMath);
   parser.block.ruler.before('fence', 'writer_comment_line', commentLine, { alt: ['paragraph'] });
+  parser.block.ruler.before('fence', 'writer_table', writerTable, { alt: ['paragraph'] });
   parser.inline.ruler.before('autolink', 'writer_comment', inlineComment);
   parser.inline.ruler.before('escape', 'writer_inline_math', inlineMath);
   parser.renderer.rules.writer_display_math = (tokens, index) =>
     `<div class="pdf-markdown-math">${mathHtml(tokens[index].content)}</div>\n`;
   parser.renderer.rules.writer_inline_math = (tokens, index) => mathHtml(tokens[index].content, false);
+  parser.renderer.rules.writer_table = (tokens, index) => tableHtml(tokens[index].meta);
   return parser;
 }
 
@@ -345,6 +357,53 @@ function commentLine(state, startLine, _endLine, silent) {
   if (state.sCount[startLine] - state.blkIndent >= 4 || !COMMENT_LINE.test(lineAt(state, startLine))) return false;
   if (!silent) state.line = startLine + 1;
   return true;
+}
+
+// <table>, its rows each on a line, </table>: the writer's table, read only in the writer's form.
+function writerTable(state, startLine, endLine, silent) {
+  if (state.sCount[startLine] - state.blkIndent >= 4 || lineAt(state, startLine) !== '<table>') return false;
+  const rows = [];
+  let line = startLine + 1;
+  for (; line < endLine && lineAt(state, line) !== '</table>'; line += 1) {
+    const row = TABLE_ROW.exec(lineAt(state, line));
+    if (!row) return false;
+    rows.push([...row[1].matchAll(TABLE_CELL)].map((cell) => ({
+      rows: Number(cell[1] || 1), columns: Number(cell[2] || 1), content: cell[3],
+    })));
+  }
+  if (line >= endLine) return false;
+  if (silent) return true;
+  const token = state.push('writer_table', 'table', 0);
+  token.meta = rows;
+  token.map = [startLine, line + 1];
+  token.block = true;
+  state.line = line + 1;
+  return true;
+}
+
+function tableHtml(rows) {
+  const span = (name, count) => (count > 1 ? ` ${name}="${count}"` : '');
+  return `<div class="pdf-markdown-table"><table>${rows.map((cells) => `<tr>${cells.map((cell) =>
+    `<td${span('rowspan', cell.rows)}${span('colspan', cell.columns)}>${cellHtml(cell.content)}</td>`).join('')}</tr>`)
+    .join('')}</table></div>\n`;
+}
+
+// A cell's content: its text read back from the writer's entities and escaped again, a formula
+// set by KaTeX, a link with its destination; a comment unseen.
+function cellHtml(raw) {
+  const text = (value) => value.replace(/&(?:amp|lt|gt|quot|#36);/g, (entity) => ENTITIES[entity]);
+  let html = '';
+  let open = 0;
+  let last = 0;
+  for (const part of raw.matchAll(CELL_PART)) {
+    html += escapeHtml(text(raw.slice(last, part.index)));
+    last = part.index + part[0].length;
+    if (part[1]) html += mathHtml(text(part[1].slice(1, -1)), false);
+    else if (part[2]) html += '<br>';
+    else if (part[3] !== undefined) { html += `<a href="${escapeHtml(text(part[3]))}">`; open += 1; }
+    else if (part[4]) { html += open ? '</a>' : escapeHtml(part[4]); open = Math.max(0, open - 1); }
+  }
+  return html + escapeHtml(text(raw.slice(last))) + '</a>'.repeat(open);
 }
 
 // A comment of the writer within a line, as after an inline formula kept as source text: unseen.
