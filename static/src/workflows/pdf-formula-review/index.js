@@ -149,7 +149,7 @@ export function createPdfFormulaReviewView() {
       : item.one_glyph ? 'Glyph reading (refused)' : 'Model answer (refused)';
     $('frRender').innerHTML = window.DOMPurify.sanitize(mathHtml(item.shown, item.display), PURIFY);
     $('frLatex').textContent = item.kind === 'taken' && item.answer && item.answer !== item.shown
-      ? `${item.shown}\nmodel: ${item.answer}` : item.shown;
+      ? `${item.shown}\n${item.one_glyph ? 'glyph reading' : 'model'}: ${item.answer}` : item.shown;
     const notes = [KIND_LABEL[item.kind], item.display ? 'display' : 'inline', `page ${item.page}`];
     if (item.reshaped) notes.push('set from the source by the gate');
     if (item.one_glyph) notes.push('one glyph, no model');
