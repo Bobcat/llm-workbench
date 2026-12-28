@@ -245,7 +245,6 @@
   color: var(--text-subtle);
 }
 
-.llm-pool-view .llm-pool-cell.replicas,
 .llm-pool-view .llm-pool-row .llm-pool-cell.vram {
   justify-self: center;
   text-align: center;
@@ -373,6 +372,10 @@
 @media (max-width: 1100px) {
   .llm-pool-view .llm-pool-table-shell {
     --llm-pool-table-columns: minmax(200px, 2fr) 0.9fr minmax(140px, 0.95fr) 0.65fr minmax(100px, 0.8fr) minmax(66px, 0.5fr) minmax(90px, 0.7fr);
+  }
+
+  .llm-pool-models-view .llm-pool-table-shell {
+    --llm-pool-table-columns: minmax(200px, 2fr) 0.9fr minmax(140px, 0.95fr) 0.65fr minmax(100px, 0.8fr) minmax(90px, 0.7fr);
   }
 
   .llm-pool-view .llm-pool-table-header,

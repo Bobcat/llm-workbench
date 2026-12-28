@@ -141,6 +141,10 @@
   box-shadow: none;
 }
 
+.llm-pool-models-view .llm-pool-table-shell {
+  --llm-pool-table-columns: minmax(240px, 2fr) 0.8fr minmax(160px, 1fr) 0.55fr minmax(110px, 0.8fr) minmax(100px, 0.75fr);
+}
+
 .llm-pool-view .llm-pool-table-header,
 .llm-pool-view .llm-pool-row {
   display: grid;
