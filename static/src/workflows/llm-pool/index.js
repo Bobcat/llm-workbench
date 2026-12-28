@@ -32,13 +32,12 @@ const SORTABLE_COLUMNS = [
   { key: 'action', label: 'Action' },
   { key: 'inflight', label: 'Inflight' },
   { key: 'backend', label: 'Backend' },
-  { key: 'replicas', label: 'Replicas' },
   { key: 'vram', label: 'VRAM' },
 ];
 
 export function createLlmPoolView() {
   const container = document.createElement('div');
-  container.className = 'llm-pool-view';
+  container.className = 'llm-pool-view llm-pool-models-view';
 
   container.innerHTML = `
     <div class="llm-pool-shell">
@@ -127,7 +126,7 @@ export function createLlmPoolView() {
     updateFilterButtons();
     updateSortButtons();
     const filtered = filterModels(models, activeFilter);
-    const sorted = sortModelsByColumn(filtered, sortKey, sortDirection, loadSettingDrafts);
+    const sorted = sortModelsByColumn(filtered, sortKey, sortDirection);
     rowsHost.innerHTML = buildRowsMarkup(
       sorted,
       expandedModels,
@@ -154,7 +153,7 @@ export function createLlmPoolView() {
 
   function hasFocusedLoadSetting() {
     return Boolean(container.querySelector(
-      'input[data-load-setting]:focus, select[data-load-setting]:focus, select[data-load-preset-kind]:focus'
+      'input[data-load-setting]:focus, select[data-load-setting]:focus'
     ));
   }
 
@@ -325,25 +324,12 @@ export function createLlmPoolView() {
       deferAutoRefresh();
       setLoadSettingDraft(loadSettingDrafts, modelName, settingKey, loadSettingControl.value);
       render();
-      return;
     }
-
-    const control = event.target.closest('select[data-load-preset-kind][data-model]');
-    if (!control || !container.contains(control)) return;
-    const modelName = String(control.dataset.model || '');
-    const presetKind = String(control.dataset.loadPresetKind || '');
-    if (!modelName || !presetKind) return;
-    const payload = parseLoadPresetValue(control.value);
-    if (!payload) return;
-    deferAutoRefresh();
-    Object.entries(payload).forEach(([key, value]) => {
-      setLoadSettingDraft(loadSettingDrafts, modelName, key, value);
-    });
   });
 
   container.addEventListener('pointerdown', (event) => {
     const interactive = event.target.closest(
-      'button[data-action][data-model], input[data-load-setting][data-model], select[data-load-setting][data-model], select[data-load-preset-kind][data-model]'
+      'button[data-action][data-model], input[data-load-setting][data-model], select[data-load-setting][data-model]'
     );
     if (!interactive || !container.contains(interactive)) return;
     deferAutoRefresh();
@@ -370,7 +356,6 @@ function normalizeModelsPayload(payload, gpuPayload) {
     if (!name) return;
     vramByModelName.set(name, {
       mib: model?.vram_estimate_mib,
-      replicaCount: model?.vram_estimate_replica_count,
       source: model?.vram_estimate_source,
     });
   });
@@ -378,9 +363,6 @@ function normalizeModelsPayload(payload, gpuPayload) {
   return list.map((model) => ({
     name: String(model?.name || ''),
     runtime_state: normalizeRuntimeState(model?.runtime_state),
-    replicas: toPositiveInt(model?.replicas) ?? 1,
-    replica_max: toPositiveInt(model?.replica_max) ?? 1,
-    loaded_replicas: toNonNegativeInt(model?.loaded_replicas),
     inflight_requests: toNonNegativeInt(model?.inflight_requests),
     configured_target_inflight: toPositiveInt(model?.configured_target_inflight),
     effective_target_inflight: toPositiveInt(model?.effective_target_inflight),
@@ -390,14 +372,10 @@ function normalizeModelsPayload(payload, gpuPayload) {
     vram_estimate_mib: toNonNegativeInt(
       vramByModelName.get(String(model?.name || ''))?.mib ?? model?.vram_estimate_mib
     ),
-    vram_estimate_replica_count: toPositiveInt(
-      vramByModelName.get(String(model?.name || ''))?.replicaCount ?? model?.vram_estimate_replica_count
-    ) ?? null,
     vram_estimate_source: String(
       vramByModelName.get(String(model?.name || ''))?.source ?? model?.vram_estimate_source ?? ''
     ),
     load_constraints: asPlainObject(model?.load_constraints),
-    load_recommendations: asPlainObject(model?.load_recommendations),
     load_override: asPlainObject(model?.load_override),
     definition: asPlainObject(model?.definition),
   }));
@@ -447,11 +425,11 @@ function filterModels(models, filterId) {
   return models;
 }
 
-function sortModelsByColumn(models, key, direction, loadSettingDrafts) {
+function sortModelsByColumn(models, key, direction) {
   const factor = direction === 'desc' ? -1 : 1;
   return [...models].sort((left, right) => {
-    const leftValue = getSortValue(left, key, loadSettingDrafts?.get(left?.name || ''));
-    const rightValue = getSortValue(right, key, loadSettingDrafts?.get(right?.name || ''));
+    const leftValue = getSortValue(left, key);
+    const rightValue = getSortValue(right, key);
     let cmp = 0;
 
     if (typeof leftValue === 'number' && typeof rightValue === 'number') {
@@ -470,7 +448,7 @@ function sortModelsByColumn(models, key, direction, loadSettingDrafts) {
   });
 }
 
-function getSortValue(model, key, draft) {
+function getSortValue(model, key) {
   const runtime = normalizeRuntimeState(model?.runtime_state);
   if (key === 'runtime') {
     return runtime;
@@ -484,11 +462,8 @@ function getSortValue(model, key, draft) {
   if (key === 'backend') {
     return String(model?.resolved_backend || model?.definition?.backend || '');
   }
-  if (key === 'replicas') {
-    return getDisplayReplicaCount(model, draft, runtime) ?? 0;
-  }
   if (key === 'vram') {
-    return getDisplayVramEstimateMib(model, draft, runtime);
+    return model.vram_estimate_mib;
   }
   return String(model?.name || '');
 }
@@ -552,7 +527,6 @@ function buildRowsMarkup(models, expandedModels, activeActionModel, activeAction
         <div class="llm-pool-cell actions"></div>
         <div class="llm-pool-cell mono">-</div>
         <div class="llm-pool-cell meta">-</div>
-        <div class="llm-pool-cell replicas">-</div>
         <div class="llm-pool-cell vram vram-muted">-</div>
       </article>
     `;
@@ -574,9 +548,7 @@ function buildRowsMarkup(models, expandedModels, activeActionModel, activeAction
     const backendLabel = formatBackendLabel(backend);
     const isRemote = isRemoteModel(model);
     const draft = loadSettingDrafts.get(name);
-    const displayReplicaCount = getDisplayReplicaCount(model, draft, runtime);
-    const replicaText = displayReplicaCount == null ? '' : String(displayReplicaCount);
-    const vramMib = getDisplayVramEstimateMib(model, draft, runtime);
+    const vramMib = model.vram_estimate_mib;
     const vramText = isRemote ? 'remote' : (vramMib > 0 ? `${vramMib}MiB` : '-');
     const vramClass = isRemote ? 'vram-muted' : vramClassForRuntime(runtimeForUi);
     const runtimePill = shouldShowStatePill(runtimeForUi);
@@ -637,7 +609,6 @@ function buildRowsMarkup(models, expandedModels, activeActionModel, activeAction
         </div>
         <div class="llm-pool-cell mono">${escapeHtml(String(inflight))}</div>
         <div class="llm-pool-cell meta">${escapeHtml(backendLabel)}</div>
-        <div class="llm-pool-cell replicas">${escapeHtml(replicaText)}</div>
         <div class="llm-pool-cell vram ${vramClass}">${vramHtml}</div>
       </article>
       <article
@@ -894,9 +865,6 @@ function buildLoadSettingsMarkup(model, draft, runtimeState) {
   const normalizedBackend = normalizeBackend(
     model?.resolved_backend || model?.definition?.backend
   );
-  let hasGgufConfigControls = false;
-  const replicaMax = toPositiveInt(model?.replica_max) ?? 1;
-  let replicaControlMarkup = '';
 
   const targetInflightConstraint = getIntegerConstraint(model, 'target_inflight');
   if (targetInflightConstraint) {
@@ -924,129 +892,6 @@ function buildLoadSettingsMarkup(model, draft, runtimeState) {
     if (nativeConcurrencySetting) {
       notes.push(buildLoadSettingNoteMarkup(
         `Target inflight sets both llm-pool admission and ${nativeConcurrencySetting} for this load.`
-      ));
-    }
-  }
-
-  if (replicaMax > 1) {
-    const currentReplicaCount = canConfigure
-      ? getDraftOrEffectiveReplicaCount(model, draft)
-      : String(toPositiveInt(model?.replicas) ?? 1);
-    replicaControlMarkup = buildEnumSelectSettingMarkup({
-      modelName: model.name,
-      key: 'replicas',
-      label: 'Replica count',
-      options: buildReplicaCountOptions(replicaMax),
-      value: currentReplicaCount,
-      disabled: !canConfigure,
-    });
-  }
-
-  const ggufConstraint = getIntegerConstraint(model, 'gguf_n_ctx');
-  if (ggufConstraint) {
-    wideControls.push(buildSliderSettingMarkup({
-      modelName: model.name,
-      key: 'gguf_n_ctx',
-      label: 'Context size',
-      value: getDraftOrEffectiveIntegerValue(model, draft, 'gguf_n_ctx', ggufConstraint.minimum),
-      minimum: ggufConstraint.minimum,
-      step: ggufConstraint.step,
-      disabled: !canConfigure,
-    }));
-  }
-
-  const ggufFlashAttnConstraint = getEnumConstraint(model, 'gguf_flash_attn');
-  if (ggufFlashAttnConstraint) {
-    hasGgufConfigControls = true;
-    compactControls.push(buildEnumSelectSettingMarkup({
-      modelName: model.name,
-      key: 'gguf_flash_attn',
-      label: 'Flash attn',
-      options: ggufFlashAttnConstraint.allowedValues,
-      value: getDraftOrEffectiveEnumValue(
-        model,
-        draft,
-        'gguf_flash_attn',
-        ggufFlashAttnConstraint.defaultValue,
-      ),
-      disabled: !canConfigure,
-    }));
-  }
-
-  const ggufRecommendations = getPairPresetRecommendations(model, 'gguf_cache_type_pairs');
-  if (hasLoadConstraint(model, 'gguf_type_k') && hasLoadConstraint(model, 'gguf_type_v')) {
-    hasGgufConfigControls = true;
-    if (ggufRecommendations.length > 0) {
-      compactControls.push(buildPresetSelectSettingMarkup({
-        modelName: model.name,
-        presetKind: 'gguf_cache_type_pairs',
-        label: 'Cache preset',
-        fields: ['gguf_type_k', 'gguf_type_v'],
-        options: ggufRecommendations,
-        currentPair: getCurrentGgufCachePair(model, draft),
-        wide: false,
-        disabled: !canConfigure,
-      }));
-    } else {
-      compactControls.push(buildReadOnlySettingMarkup(
-        'K type',
-        getEffectiveGgufCacheTypeForDisplay(model, 'gguf_type_k')
-      ));
-      compactControls.push(buildReadOnlySettingMarkup(
-        'V type',
-        getEffectiveGgufCacheTypeForDisplay(model, 'gguf_type_v')
-      ));
-    }
-  }
-
-  if (hasGgufConfigControls) {
-    notes.push(buildLoadSettingNoteMarkup(
-      'Not every GGUF model supports every flash-attention and KV-cache combination.'
-    ));
-  }
-
-  const exllamaCacheConstraint = getIntegerConstraint(model, 'exllama_cache_size');
-  if (exllamaCacheConstraint) {
-    wideControls.push(buildSliderSettingMarkup({
-      modelName: model.name,
-      key: 'exllama_cache_size',
-      label: 'Cache size',
-      value: getDraftOrEffectiveIntegerValue(
-        model,
-        draft,
-        'exllama_cache_size',
-        exllamaCacheConstraint.minimum
-      ),
-      minimum: exllamaCacheConstraint.minimum,
-      step: exllamaCacheConstraint.step,
-      disabled: !canConfigure,
-    }));
-  }
-
-  const exllamaRecommendations = getPairPresetRecommendations(model, 'exllama_cache_bit_pairs');
-  if (hasLoadConstraint(model, 'exllama_cache_quant')) {
-    if (exllamaRecommendations.length > 0) {
-      compactControls.push(buildPresetSelectSettingMarkup({
-        modelName: model.name,
-        presetKind: 'exllama_cache_bit_pairs',
-        label: 'Cache type',
-        fields: ['exllama_cache_quant'],
-        options: exllamaRecommendations.map((option) => ({
-          label: formatExllamaCacheTypeLabel(option.payload),
-          payload: {exllama_cache_quant: toExllamaCacheQuant(option.payload)},
-        })),
-        currentPair: getCurrentExllamaCacheQuantPayload(model, draft),
-        disabled: !canConfigure,
-      }));
-    } else {
-      compactControls.push(buildReadOnlySettingMarkup(
-        'Cache type',
-        formatExllamaCacheTypeValue(getDraftOrEffectiveValue(
-          draft,
-          model,
-          'exllama_cache_quant',
-          (value) => normalizeExllamaCacheQuantValue(value),
-        ))
       ));
     }
   }
@@ -1590,10 +1435,6 @@ function buildLoadSettingsMarkup(model, draft, runtimeState) {
     ));
   }
 
-  if (replicaControlMarkup) {
-    compactControls.push(replicaControlMarkup);
-  }
-
   if (!wideControls.length && !compactControls.length && !notes.length) return '';
   const compactColumnCount = Math.min(Math.max(compactControls.length, 1), 3);
 
@@ -1724,48 +1565,9 @@ function buildTextSettingMarkup({
   `;
 }
 
-function buildPresetSelectSettingMarkup({modelName, presetKind, label, fields, options, currentPair, disabled, wide = true}) {
-  const optionList = [...options];
-  const selectedValue = serializeLoadPresetValue(currentPair);
-  const hasSelectedOption = optionList.some((option) => serializeLoadPresetValue(option.payload) === selectedValue);
-  if (!hasSelectedOption) {
-    optionList.unshift({
-      label: `Current (${formatPairPresetLabel(currentPair, fields)})`,
-      payload: currentPair,
-    });
-  }
-
-  return `
-    <div class="llm-pool-load-setting${wide ? ' llm-pool-load-setting-wide' : ''}">
-      <span>${escapeHtml(label)}</span>
-      <select
-        class="llm-pool-load-select"
-        data-load-preset-kind="${escapeAttr(presetKind)}"
-        data-model="${escapeAttr(modelName)}"
-        ${disabled ? 'disabled' : ''}
-      >
-        ${optionList.map((option) => {
-          const value = serializeLoadPresetValue(option.payload);
-          const selected = value === selectedValue ? ' selected' : '';
-          return `<option value="${escapeAttr(value)}"${selected}>${escapeHtml(option.label)}</option>`;
-        }).join('')}
-      </select>
-    </div>
-  `;
-}
-
 function buildLoadSettingNoteMarkup(text) {
   return `
     <div class="llm-pool-load-note">${escapeHtml(text)}</div>
-  `;
-}
-
-function buildReadOnlySettingMarkup(label, value) {
-  return `
-    <div class="llm-pool-load-setting">
-      <span>${escapeHtml(label)}</span>
-      <strong>${escapeHtml(value)}</strong>
-    </div>
   `;
 }
 
@@ -2000,88 +1802,6 @@ function getDraftOrEffectiveMaxPixels(model, draft, fallbackMinimum) {
   return fallbackMinimum;
 }
 
-function getPairPresetRecommendations(model, key) {
-  const recommendation = model?.load_recommendations?.[key];
-  if (!recommendation || typeof recommendation !== 'object') return [];
-  if (recommendation.kind !== 'pair_presets') return [];
-  const fields = Array.isArray(recommendation.fields) ? recommendation.fields.map((field) => String(field || '')) : [];
-  const recommendedPairs = Array.isArray(recommendation.recommended_pairs) ? recommendation.recommended_pairs : [];
-  return recommendedPairs
-    .map((pair) => {
-      const payload = {};
-      fields.forEach((field) => {
-        payload[field] = Object.prototype.hasOwnProperty.call(pair || {}, field) ? pair[field] : null;
-      });
-      const label = String(pair?.label || '').trim() || formatPairPresetLabel(payload, fields);
-      return { label, payload };
-    })
-    .filter((option) => Object.keys(option.payload).length > 0);
-}
-
-function getCurrentGgufCachePair(model, draft) {
-  return {
-    gguf_type_k: getDraftOrEffectiveValue(draft, model, 'gguf_type_k', (value) => {
-      if (value != null && String(value).trim() !== '') return String(value);
-      return getEffectiveGgufCacheTypeForDisplay(model, 'gguf_type_k');
-    }),
-    gguf_type_v: getDraftOrEffectiveValue(draft, model, 'gguf_type_v', (value) => {
-      if (value != null && String(value).trim() !== '') return String(value);
-      return getEffectiveGgufCacheTypeForDisplay(model, 'gguf_type_v');
-    }),
-  };
-}
-
-function getCurrentExllamaCacheQuantPayload(model, draft) {
-  return {
-    exllama_cache_quant: getDraftOrEffectiveValue(
-      draft,
-      model,
-      'exllama_cache_quant',
-      (value) => normalizeExllamaCacheQuantValue(value),
-    ),
-  };
-}
-
-function getDraftOrEffectiveValue(draft, model, key, formatter) {
-  if (draft && Object.prototype.hasOwnProperty.call(draft, key)) {
-    return formatter(draft[key]);
-  }
-  return formatter(getEffectiveLoadValue(model, key));
-}
-
-function getEffectiveGgufCacheTypeForDisplay(model, key) {
-  const effectiveValue = getEffectiveLoadValue(model, key);
-  if (effectiveValue != null && String(effectiveValue).trim() !== '') {
-    return String(effectiveValue);
-  }
-  const constraintDefault = model?.load_constraints?.[key]?.default;
-  if (constraintDefault != null && String(constraintDefault).trim() !== '') {
-    return String(constraintDefault);
-  }
-  return 'f16';
-}
-
-function normalizeExllamaCacheQuantValue(value) {
-  if (value == null || value === '') {
-    return null;
-  }
-  const parts = String(value)
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (parts.length === 1) {
-    const bits = toNullablePositiveInt(parts[0]);
-    return bits == null ? null : String(bits);
-  }
-  if (parts.length >= 2) {
-    const kBits = toNullablePositiveInt(parts[0]);
-    const vBits = toNullablePositiveInt(parts[1]);
-    if (kBits == null || vBits == null) return null;
-    return `${kBits},${vBits}`;
-  }
-  return null;
-}
-
 function normalizeNullableStringValue(value) {
   if (value == null) return null;
   const normalized = String(value).trim();
@@ -2094,81 +1814,14 @@ function normalizeBooleanValue(value) {
   return null;
 }
 
-function toExllamaCacheQuant(payload) {
-  const kBits = toNullablePositiveInt(payload?.exllama_cache_k_bits);
-  const vBits = toNullablePositiveInt(payload?.exllama_cache_v_bits);
-  if (kBits == null && vBits == null) {
-    return null;
-  }
-  if (kBits != null && vBits != null && kBits === vBits) {
-    return String(kBits);
-  }
-  if (kBits != null && vBits != null) {
-    return `${kBits},${vBits}`;
-  }
-  return null;
-}
-
-function formatExllamaCacheTypeLabel(payload) {
-  return formatExllamaCacheTypeValue(toExllamaCacheQuant(payload));
-}
-
-function formatExllamaCacheTypeValue(value) {
-  const normalized = normalizeExllamaCacheQuantValue(value);
-  if (normalized == null) {
-    return 'fp16';
-  }
-  if (!normalized.includes(',')) {
-    return `q${normalized}`;
-  }
-  const [kBits, vBits] = normalized.split(',');
-  return `q${kBits}_q${vBits}`;
-}
-
-function serializeLoadPresetValue(payload) {
-  return JSON.stringify(payload || {});
-}
-
-function parseLoadPresetValue(value) {
-  try {
-    const parsed = JSON.parse(String(value || '{}'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function formatPairPresetLabel(payload, fields) {
-  const values = Array.isArray(fields)
-    ? fields.map((field) => formatPairPresetValue(payload?.[field]))
-    : [];
-  return values.join('/');
-}
-
-function formatPairPresetValue(value) {
-  return value == null || value === '' ? 'fp16' : String(value);
-}
-
 function canConfigureLoadSettings(runtimeState) {
   return runtimeState === 'unloaded' || runtimeState === 'failed';
 }
 
 function buildLoadPayload(model, draft) {
-  if (!model) return null;
+  if (!model || !draft || typeof draft !== 'object') return null;
 
   const payload = {};
-  if (draft && typeof draft === 'object') {
-    const replicaCount = toPositiveInt(draft.replicas);
-    const defaultReplicaCount = toPositiveInt(model.definition?.replicas) ?? 1;
-    const replicaMax = toPositiveInt(model.replica_max) ?? 1;
-    if (replicaMax > 1 && replicaCount != null && replicaCount !== defaultReplicaCount) {
-      payload.replicas = replicaCount;
-    }
-  }
-
-  if (!draft || typeof draft !== 'object') {
-    return Object.keys(payload).length ? payload : null;
-  }
   const targetInflight = toPositiveInt(draft.target_inflight);
   if (
     targetInflight != null
@@ -2176,40 +1829,6 @@ function buildLoadPayload(model, draft) {
     && targetInflight !== toPositiveInt(model.definition?.target_inflight)
   ) {
     payload.target_inflight = targetInflight;
-  }
-
-  const ggufNctx = toPositiveInt(draft.gguf_n_ctx);
-  if (
-    ggufNctx != null
-    && hasLoadConstraint(model, 'gguf_n_ctx')
-    && ggufNctx !== toPositiveInt(model.definition?.gguf_n_ctx)
-  ) {
-    payload.gguf_n_ctx = ggufNctx;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(draft, 'gguf_type_k') && hasLoadConstraint(model, 'gguf_type_k')) {
-    payload.gguf_type_k = draft.gguf_type_k;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(draft, 'gguf_type_v') && hasLoadConstraint(model, 'gguf_type_v')) {
-    payload.gguf_type_v = draft.gguf_type_v;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(draft, 'gguf_flash_attn') && hasLoadConstraint(model, 'gguf_flash_attn')) {
-    payload.gguf_flash_attn = draft.gguf_flash_attn;
-  }
-
-  const exllamaCacheSize = toPositiveInt(draft.exllama_cache_size);
-  if (
-    exllamaCacheSize != null
-    && hasLoadConstraint(model, 'exllama_cache_size')
-    && exllamaCacheSize !== toPositiveInt(model.definition?.exllama_cache_size)
-  ) {
-    payload.exllama_cache_size = exllamaCacheSize;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(draft, 'exllama_cache_quant') && hasLoadConstraint(model, 'exllama_cache_quant')) {
-    payload.exllama_cache_quant = normalizeExllamaCacheQuantValue(draft.exllama_cache_quant);
   }
 
   const vllmMaxLen = toPositiveInt(draft.vllm_max_model_len);
@@ -2467,42 +2086,6 @@ function buildLoadPayload(model, draft) {
   return Object.keys(payload).length ? payload : null;
 }
 
-function buildReplicaCountOptions(replicaMax) {
-  return Array.from({length: replicaMax}, (_, index) => String(index + 1));
-}
-
-function getDraftOrEffectiveReplicaCount(model, draft) {
-  const draftValue = toPositiveInt(draft?.replicas);
-  if (draftValue != null) return String(draftValue);
-  const currentValue = toPositiveInt(model?.replicas);
-  if (currentValue != null) return String(currentValue);
-  const definitionValue = toPositiveInt(model?.definition?.replicas);
-  if (definitionValue != null) return String(definitionValue);
-  return '1';
-}
-
-function getDisplayReplicaCount(model, draft, runtimeState) {
-  const replicaMax = toPositiveInt(model?.replica_max) ?? 1;
-  if (replicaMax <= 1) return null;
-  if (canConfigureLoadSettings(runtimeState)) {
-    return toPositiveInt(getDraftOrEffectiveReplicaCount(model, draft)) ?? 1;
-  }
-  return (
-    toPositiveInt(model?.loaded_replicas)
-    ?? toPositiveInt(model?.replicas)
-    ?? toPositiveInt(model?.definition?.replicas)
-    ?? 1
-  );
-}
-
-function getDisplayVramEstimateMib(model, draft, runtimeState) {
-  const baseMib = toNonNegativeInt(model?.vram_estimate_mib);
-  if (baseMib <= 0) return 0;
-  const desiredReplicaCount = getDisplayReplicaCount(model, draft, runtimeState) ?? 1;
-  const estimateReplicaCount = toPositiveInt(model?.vram_estimate_replica_count) ?? 1;
-  return Math.max(0, Math.round((baseMib / estimateReplicaCount) * desiredReplicaCount));
-}
-
 function setLoadSettingDraft(loadSettingDrafts, modelName, key, value) {
   const current = loadSettingDrafts.get(modelName) || {};
   loadSettingDrafts.set(modelName, {
@@ -2572,11 +2155,6 @@ function toPositiveInt(value) {
   if (!Number.isFinite(parsed)) return null;
   if (parsed <= 0) return null;
   return Math.trunc(parsed);
-}
-
-function toNullablePositiveInt(value) {
-  if (value == null || value === '') return null;
-  return toPositiveInt(value);
 }
 
 function toFiniteNumber(value) {

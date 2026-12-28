@@ -28,20 +28,17 @@ class LlmPoolApiTests(unittest.TestCase):
         )
         request_json.assert_called_once_with(method="GET", path="/v1/models", timeout=2.0)
 
-    def test_admin_models_endpoint_preserves_aggregate_replica_fields(self) -> None:
+    def test_admin_models_endpoint_preserves_runtime_fields(self) -> None:
         client = TestClient(app)
 
         admin_payload = {
             "models": [
                 {
                     "name": "gemma_translate",
-                    "resolved_backend": "llama_cpp",
+                    "resolved_backend": "llama_server",
                     "configured_enabled": True,
                     "runtime_state": "loaded",
                     "is_loaded": True,
-                    "replicas": 2,
-                    "replica_max": 3,
-                    "loaded_replicas": 2,
                     "inflight_requests": 0,
                     "queue_depth": 0,
                     "runtime_inflight": 0,
@@ -51,18 +48,15 @@ class LlmPoolApiTests(unittest.TestCase):
                     "vram_estimate_mib": 4096,
                     "vram_estimate_source": "observed_load_delta",
                     "load_constraints": {},
-                    "load_recommendations": {},
                     "load_override": {},
                     "definition": {
                         "model_path": "/models/gemma_translate.gguf",
-                        "backend": "llama_cpp",
+                        "backend": "llama_server",
                         "prompt_format": "generic",
                         "enable_thinking": None,
                         "enabled": True,
-                        "replicas": 1,
-                        "replica_max": 3,
                         "target_inflight": 1,
-                        "gguf_n_ctx": 4096,
+                        "llama_server_n_ctx": 4096,
                     },
                 }
             ]
@@ -77,10 +71,7 @@ class LlmPoolApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["models"][0]["name"], "gemma_translate")
-        self.assertEqual(payload["models"][0]["replicas"], 2)
-        self.assertEqual(payload["models"][0]["replica_max"], 3)
-        self.assertEqual(payload["models"][0]["loaded_replicas"], 2)
-        self.assertEqual(payload["models"][0]["definition"]["replica_max"], 3)
+        self.assertEqual(payload["models"][0], admin_payload["models"][0])
         self.assertEqual(payload["proxy_base_url"], "http://pool:8012")
         request_json.assert_called_once_with(method="GET", path="/v1/admin/models", timeout=3.0)
 
@@ -95,13 +86,10 @@ class LlmPoolApiTests(unittest.TestCase):
             captured["timeout"] = timeout
             return {
                 "name": "gemma_translate",
-                "resolved_backend": "llama_cpp",
+                "resolved_backend": "llama_server",
                 "configured_enabled": True,
                 "runtime_state": "loaded",
                 "is_loaded": True,
-                "replicas": 2,
-                "replica_max": 3,
-                "loaded_replicas": 2,
                 "inflight_requests": 0,
                 "queue_depth": 0,
                 "runtime_inflight": 0,
@@ -111,18 +99,15 @@ class LlmPoolApiTests(unittest.TestCase):
                 "vram_estimate_mib": 4096,
                 "vram_estimate_source": "observed_load_delta",
                 "load_constraints": {},
-                "load_recommendations": {},
                 "load_override": {},
                 "definition": {
                     "model_path": "/models/gemma_translate.gguf",
-                    "backend": "llama_cpp",
+                    "backend": "llama_server",
                     "prompt_format": "generic",
                     "enable_thinking": None,
                     "enabled": True,
-                    "replicas": 1,
-                    "replica_max": 3,
                     "target_inflight": 1,
-                    "gguf_n_ctx": 4096,
+                    "llama_server_n_ctx": 4096,
                 },
             }
 
@@ -130,7 +115,6 @@ class LlmPoolApiTests(unittest.TestCase):
             response = client.post(
                 "/api/models/admin/gemma_translate/load",
                 json={
-                    "replicas": 2,
                     "target_inflight": 4,
                     "trtllm_max_seq_len": 20480,
                     "trtllm_kv_cache_memory_bytes": 8589934592,
@@ -157,7 +141,6 @@ class LlmPoolApiTests(unittest.TestCase):
         self.assertEqual(
             captured["payload"],
             {
-                "replicas": 2,
                 "target_inflight": 4,
                 "trtllm_max_seq_len": 20480,
                 "trtllm_kv_cache_memory_bytes": 8589934592,
@@ -176,8 +159,7 @@ class LlmPoolApiTests(unittest.TestCase):
                 "sglang_speculative_eagle_topk": 1,
             },
         )
-        self.assertEqual(response.json()["replicas"], 2)
-        self.assertEqual(response.json()["loaded_replicas"], 2)
+        self.assertEqual(response.json()["runtime_state"], "loaded")
 
 
 if __name__ == "__main__":
